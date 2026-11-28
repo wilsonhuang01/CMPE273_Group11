@@ -1,4 +1,6 @@
 import {SubmissionFlow, STORAGE_KEY, UUID, TARGETS} from './submission.mjs';
+import {TaskPoller} from './polling.mjs';
+import {DownloadController, renderResults, saveAttachment} from './results.mjs';
 
 const $ = id => document.getElementById(id);
 const errors = {
@@ -15,13 +17,80 @@ const errors = {
   rate_limited: 'The service is busy. Wait briefly, then retry the same submission.',
 };
 let catalog = [], saved = null, busy = false, storageFailed = false, taskId = null;
-let taskRead = 0;
+let renderedTask = null, lastTaskState = null, downloading = false;
+const downloads = new DownloadController({save: saveAttachment, onChange: state => {
+  downloading = state === 'downloading';
+  const messages = {idle: '', downloading: 'Downloading and verifying the attachment…',
+    verified: 'SHA-256 verified. Attachment handed to your browser for saving.',
+    unavailable: 'This download is unavailable. Refresh task status before retrying.',
+    integrity: 'Attachment verification failed. Nothing was saved. Retry the download or contact the operator.',
+    failed: 'Download failed. Retry the download for this same task; no new task was submitted.'};
+  text('download-status', messages[state]); updateDownloads();
+}});
+function updateDownloads() {
+  const task = lastTaskState?.task;
+  for (const kind of ['source', 'bundle']) $('download-' + kind).disabled =
+    downloading || !!lastTaskState?.stale || !task?.downloads?.[kind];
+  text('download-availability', !task ? 'Download availability unknown.' :
+    !['completed', 'failed', 'rejected'].includes(task.state) ? 'Downloads pending until the task finishes.' :
+    lastTaskState.stale ? 'Status is stale. Refresh it before downloading.' :
+    !task.downloads?.source && task.downloads?.bundle ? 'Selected source unavailable; verified diagnostics can be downloaded.' :
+    !task.downloads?.bundle ? 'No verified downloads available.' : 'The server verifies task-owned evidence; your browser also checks the attachment SHA-256.');
+}
 const flow = new SubmissionFlow({
   storage: {getItem: key => localStorage.getItem(key), setItem: (key, value) => localStorage.setItem(key, value),
     removeItem: key => localStorage.removeItem(key)},
   locks: navigator.locks, fetcher: (...args) => fetch(...args),
   randomUUID: globalThis.crypto?.randomUUID?.bind(globalThis.crypto),
 });
+const poller = new TaskPoller({visible: !document.hidden, onChange: showTask});
+
+const lifecycle = {
+  queued: 'Queued — waiting for the optimizer.',
+  running: 'Running — the optimizer is working on this task.',
+  completed: 'Completed — optimization finished. The original may have been retained.',
+  rejected: 'Rejected — the submitted baseline did not pass verification.',
+  failed: 'Failed — the optimizer could not complete this task.',
+};
+const readErrors = {
+  integrity_error: 'Evidence verification failed. Contact the operator before retrying this read.',
+  incompatible_backend: 'The service returned incompatible task data. Contact the operator.',
+  invalid_request: 'The task link was rejected. Check the saved task ID.',
+  backend_unavailable: 'The optimizer is unavailable. Retrying status reads automatically.',
+  deadline_exceeded: 'The status read timed out. Retrying automatically.',
+  rate_limited: 'The service is busy. Waiting before the next status read.',
+  internal_error: 'The status service failed. Retrying the read automatically.',
+};
+function text(id, value) { if ($(id).textContent !== value) $(id).textContent = value; }
+function showTask(state) {
+  if (!taskId || state.taskId !== taskId) return;
+  lastTaskState = state;
+  if (renderedTask !== state.task) {
+    renderedTask = state.task; renderResults($('result-details'), state.task);
+  }
+  updateDownloads();
+  text('task-status', state.task ? `${lifecycle[state.task.state]}${state.stale ? ' Last known status; this information is stale.' : ''}` : 'Task status unavailable.');
+  text('task-stage', state.task?.stage?.replaceAll('_', ' ') || 'Stage detail unavailable');
+  text('task-reason', ['failed', 'rejected'].includes(state.task?.state) ?
+    state.task.reason.replaceAll('_', ' ') : state.task ? 'No terminal failure reported' : 'Unavailable until status is read');
+  const lastRead = state.lastReadAt === null ? 'No successful status read yet' : new Date(state.lastReadAt).toLocaleString();
+  text('last-read', lastRead);
+  const connections = {
+    connecting: 'Connecting to the task service…', connected: 'Connected',
+    disconnected: readErrors[state.errorCode] || 'Connection lost. Retrying status reads automatically.',
+    paused: 'Polling paused while this page is hidden. It resumes when you return.',
+    timed_out: 'Polling paused after 10 minutes. Your task can still be running. Select Resume polling to continue reading this task.',
+    not_found: 'Task not found in this environment. Check the task link or ask the operator. This does not start another task.',
+    error: readErrors[state.errorCode] || 'Status cannot be read. Contact the operator or retry this read.',
+    stopped: 'Polling stopped.',
+  };
+  text('connection-status', connections[state.connection]);
+  text('next-read', state.nextReadAt === null ? '' : `Next status read: ${new Date(state.nextReadAt).toLocaleTimeString()}.`);
+  $('task').classList.toggle('stale', state.stale);
+  $('refresh-task').disabled = state.inFlight;
+  $('refresh-task').textContent = state.connection === 'timed_out' ? 'Resume polling' :
+    ['disconnected', 'error', 'not_found'].includes(state.connection) ? 'Retry status read' : 'Refresh task status';
+}
 
 function notice(message, error = false) {
   $('notice').textContent = message;
@@ -95,24 +164,9 @@ async function loadCatalog() {
   } finally { $('reload-catalog').disabled = false; preview(); }
 }
 
-async function readTask(id) {
-  const sequence = ++taskRead;
-  $('refresh-task').disabled = true;
-  $('task-status').textContent = 'Reading task…';
-  try {
-    const response = await fetch(`/api/v1/tasks/${id}`, {cache: 'no-store', signal: AbortSignal.timeout(15000)});
-    const body = await response.json();
-    if (sequence !== taskRead) return;
-    if (response.status === 404) { $('task-status').textContent = 'Task not found in this environment. A missing task does not start a new run. If its receipt was lost, retry the saved submission.'; return; }
-    if (!response.ok || body.schema_version !== 1 || body.task_id !== id ||
-      !['queued', 'running', 'completed', 'failed', 'rejected'].includes(body.state)) throw new Error('status');
-    $('task-status').textContent = `Status: ${body.state}. ${body.stage ? `Stage: ${body.stage}.` : 'Stage detail unavailable.'}`;
-  } catch {
-    if (sequence === taskRead) $('task-status').textContent = 'Status unavailable. Your task identity is preserved. Refresh task status to retry the read.';
-  } finally { if (sequence === taskRead) $('refresh-task').disabled = false; }
-}
-
 function openTask(id, navigate = false) {
+  downloads.cancel(); renderedTask = null; lastTaskState = null;
+  renderResults($('result-details'), null);
   taskId = id;
   if (navigate) history.pushState({}, '', `/tasks/${id}`);
   $('task').hidden = false;
@@ -120,7 +174,7 @@ function openTask(id, navigate = false) {
   $('permalink').href = `/tasks/${id}`;
   render();
   if (navigate) $('task-title').focus();
-  void readTask(id);
+  void poller.start(id);
 }
 
 async function submit() {
@@ -141,13 +195,16 @@ $('submission-form').addEventListener('submit', event => { event.preventDefault(
 $('retry').addEventListener('click', () => { void submit(); });
 $('example').addEventListener('change', preview);
 $('reload-catalog').addEventListener('click', loadCatalog);
-$('refresh-task').addEventListener('click', () => { if (taskId) void readTask(taskId); });
+$('refresh-task').addEventListener('click', () => { void poller.retry(); });
+for (const kind of ['source', 'bundle']) $('download-' + kind).addEventListener('click', () => {
+  if (taskId && !lastTaskState?.stale && lastTaskState?.task?.downloads?.[kind]) void downloads.download(taskId, kind);
+});
 $('new-run').addEventListener('click', async () => {
   if (busy) return;
   if ((storageFailed || saved && !saved.receipt) && !confirm('The saved request may already be running. Starting a new run creates a separate task. Continue?')) return;
   busy = true; render();
   try {
-    await flow.newRun(); saved = null; storageFailed = false; taskId = null; ++taskRead;
+    await flow.newRun(); poller.stop(); downloads.cancel(); saved = null; storageFailed = false; taskId = null;
     history.pushState({}, '', '/'); $('task').hidden = true;
     notice('Ready for a new run. A fresh identity will be saved when you select Run example.');
     await loadCatalog();
@@ -162,13 +219,17 @@ addEventListener('storage', event => {
 });
 addEventListener('popstate', route);
 function route() {
-  ++taskRead;
+  downloads.cancel();
+  poller.stop();
   const match = location.pathname.match(/^\/tasks\/([^/]+)$/);
   taskId = null; $('task').hidden = true;
   if (match && UUID.test(match[1])) openTask(match[1]);
   else if (location.pathname !== '/') notice('Invalid task link. Return to the workspace to choose an example.', true);
   render();
 }
+document.addEventListener('visibilitychange', () => { void poller.setVisible(!document.hidden); });
+addEventListener('pagehide', () => { poller.stop(); downloads.cancel(); });
+addEventListener('pageshow', event => { if (event.persisted && taskId) void poller.start(taskId); });
 readSaved();
 if (saved && !storageFailed) notice(saved.receipt ? 'A previous receipt is saved. Open its task link or choose New run.' : 'A saved request needs receipt reconciliation. Retry the same submission; nothing is resent automatically.');
 route();

@@ -17,6 +17,31 @@
     <p>Preview the source, check the available target, then run the optimizer. Verification comes before selection; the original may be retained.</p></div>
     <div id="notice" class="notice" role="status" aria-live="polite" aria-atomic="true">Loading available examples…</div>
     <noscript><p class="notice">Enable JavaScript to choose and submit an example.</p></noscript>
+    <section id="task" class="panel task-panel" hidden aria-labelledby="task-title">
+      <h2 id="task-title" tabindex="-1">Your task</h2><p id="task-id" class="identity"></p>
+      <a id="permalink">Open task permalink</a>
+      <p id="task-status" role="status" aria-live="polite">Reading task…</p>
+      <p id="connection-status" role="status" aria-live="polite">Connecting to the task service…</p>
+      <dl class="task-details">
+        <dt>Backend stage</dt><dd id="task-stage">Stage detail unavailable</dd>
+        <dt>Failure reason</dt><dd id="task-reason">No terminal failure reported</dd>
+        <dt>Last successful status read</dt><dd id="last-read">No successful status read yet</dd>
+        <dt>Agent activity and recovery events</dt><dd>Unavailable in the current task API</dd>
+      </dl>
+      <p id="next-read" class="muted"></p>
+      <button id="refresh-task" type="button" class="secondary">Refresh task status</button>
+      <p class="muted">Status updates every two seconds while active, with backoff when disconnected. Retrying status never submits another run. Your task continues when polling pauses or you leave.</p>
+      <section class="result-panel" aria-labelledby="result-title">
+        <h3 id="result-title">Decision and evidence</h3>
+        <div class="download-actions">
+          <button id="download-source" class="secondary" type="button" disabled>Download selected source</button>
+          <button id="download-bundle" class="secondary" type="button" disabled>Download evidence bundle</button>
+        </div>
+        <p id="download-availability">Downloads pending.</p>
+        <p id="download-status" role="status" aria-live="polite"></p>
+        <div id="result-details"><p>Results pending.</p></div>
+      </section>
+    </section>
     <div class="workspace">
       <section class="panel setup" aria-labelledby="setup-title">
         <h2 id="setup-title">Choose an example</h2>
@@ -45,13 +70,6 @@
         <div id="sources"><p class="muted">Select an example to inspect its source.</p></div>
       </section>
     </div>
-    <section id="task" class="panel task-panel" hidden aria-labelledby="task-title">
-      <h2 id="task-title" tabindex="-1">Your task</h2><p id="task-id" class="identity"></p>
-      <a id="permalink">Open task permalink</a>
-      <p id="task-status" role="status" aria-live="polite">Reading task…</p>
-      <button id="refresh-task" type="button" class="secondary">Refresh task status</button>
-      <p class="muted">This page reads status on open or refresh. Your task continues when you leave.</p>
-    </section>
     <footer>Bundled examples only. A completed run can retain the original when no reliable improvement is found.</footer>
   </main>
 </body>

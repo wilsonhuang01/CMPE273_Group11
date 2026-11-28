@@ -67,6 +67,40 @@ no comparable summary is available. No client-derived speedup is required.
 Only expose sanitized summaries of known report fields, not arbitrary report JSON.
 Empty checks/candidates mean no summarized evidence is available, not approval.
 
+W07 adds optional v1 fields without changing existing required fields:
+
+- Task `sources.original` and `sources.selected`: nullable arrays of `{name, text}`
+  from verified task-owned source ZIPs, bounded to 128 KiB of UTF-8 content per
+  preview. These never substitute today's bundled example for historical input.
+- Task `checks`: safe failure diagnostics, such as a rejected baseline's recorded
+  failure category, without inventing individual passing test cases.
+- Candidate `role` and `measurements`: per-proposal, per-workload metrics,
+  qualification, target, execution mode and context. Runtime is the backend's median
+  in ms; memory is peak RSS in KiB. Repetitions count measured pairs, excluding
+  warmups, and are checked against the registered plan. Runtime uncertainty labels
+  the backend's one-sided relative-gain lower bound and per-case alpha; no memory
+  interval is inferred from it.
+
+Nested correctness/evaluation/benchmark/raw/plan references must belong to the
+verified catalog and pass size/hash checks. Unsupported versions or inconsistent
+identities fail closed. The known unversioned generation-abstention record is
+supported alongside schema-v1 evaluations; its free-text message is never exposed.
+Reviewer verdicts are independent of actual test lists. Provider provenance remains
+unavailable when not established by task evidence.
+
+Measurements are compared only within a stable paired execution environment,
+compiler and workload. Different workloads stay separate. Selected-result metrics
+remain null unless exactly one comparable selected-candidate workload is available.
+Original-retained results do not borrow excluded-proposal metrics or imply gains.
+Emulated evidence never qualifies performance. Compile-only and LLVM formats remain
+unsupported in this native-CPU browser milestone.
+
+Attachments include `X-Content-SHA256`, the final ZIP's digest after evidence
+verification. The browser bounds the response to 512 MiB and verifies that digest
+before handing a task-named attachment to its save flow. This is a same-origin
+integrity check, not a signature. UI states distinguish pending/unavailable,
+downloading, verified handoff and failed transfer. Retrying never resubmits a task.
+
 ## Durable submission identity
 
 Before sending, the browser persists a cryptographically random UUID request ID

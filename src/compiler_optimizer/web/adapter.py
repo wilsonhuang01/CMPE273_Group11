@@ -18,6 +18,7 @@ from compiler_optimizer.client import OptimizerClient, client_channel, message_j
 from compiler_optimizer.shared.manifest import ContractError
 from compiler_optimizer.shared.transfer import validate_task_id
 from compiler_optimizer.shared.v1 import contracts_pb2 as pb
+from compiler_optimizer.web.evidence import EMPTY_CONTEXT, Evidence, label
 from compiler_optimizer.workers.package import read_package
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -251,13 +252,24 @@ class Adapter:
             state = "rejected"
         normalized = None
         source = False
+        sources = {"original": None, "selected": None}
+        execution_mode = "unavailable"
+        measurements = []
         terminal = state in {"completed", "failed", "rejected"}
         if terminal:
             # Verify the complete registered snapshot before advertising downloads or results.
-            with self.download(task_id, "bundle") as path:
-                with zipfile.ZipFile(path) as archive:
-                    report = json.loads(archive.read("report.json"))
-                    source = "selected-source.zip" in archive.namelist()
+            with self.snapshot(task_id) as (directory, snapshot, report):
+                evidence = Evidence(directory, task_id)
+                source = (directory / "selected-source.zip").is_file()
+                sources = evidence.sources(snapshot.get("selected_source", {}).get("bundle"))
+                proposals = evidence.candidates(report) if state == "completed" else []
+            if result.status == "failed":
+                reason = label(report.get("reason", "task_failed"))
+                state = "rejected" if reason == "baseline_rejected" else "failed"
+            measurements = [m for c in proposals for m in c["measurements"]]
+            modes = {m["execution_mode"] for m in measurements}
+            if len(modes) == 1:
+                execution_mode = modes.pop()
             if state == "completed":
                 outcomes = {
                     "selected": "candidate_selected",
@@ -274,27 +286,61 @@ class Adapter:
                         "key": result.selected_source.bundle.key,
                         **reference(result.selected_source.bundle),
                     }
-                    or not reason
                 ):
                     raise APIError(502, "incompatible_backend")
+                reason = label(report["reason"])
+                selected = next(
+                    (
+                        c
+                        for c in proposals
+                        if c["proposal_id"] == report.get("selected_proposal_id")
+                    ),
+                    None,
+                )
+                selected_metrics = selected["measurements"] if selected else []
+                if report["status"] == "selected":
+                    descriptor = next(
+                        (
+                            c
+                            for c in report["candidates"]
+                            if c["proposal_id"] == report.get("selected_proposal_id")
+                        ),
+                        {},
+                    )
+                    if (
+                        not selected
+                        or selected["state"] not in {"eligible", "selected"}
+                        or descriptor.get("source_sha256") != result.selected_source.bundle.sha256
+                    ):
+                        raise APIError(502, "incompatible_backend")
+                primary = selected_metrics[0] if len(selected_metrics) == 1 else {}
                 normalized = {
                     "outcome": outcomes[report["status"]],
                     "reason": reason,
                     "selected_source": reference(result.selected_source.bundle),
                     "report": reference(result.report) if result.HasField("report") else None,
-                    "candidates": candidates(report),
+                    "candidates": proposals,
                     "checks": [],
-                    "runtime": None,
-                    "peak_memory": None,
-                    "performance_qualified": None,
-                    "context": dict.fromkeys(("worker", "hardware", "compiler", "image_digest")),
+                    "runtime": primary.get("runtime"),
+                    "peak_memory": primary.get("peak_memory"),
+                    "performance_qualified": primary.get("performance_qualified"),
+                    "context": primary.get("context", EMPTY_CONTEXT),
                 }
         metadata = json.loads(row[0]) if row else {}
+        targets = {m["target"] for m in measurements if m["target"]}
+        if len(targets) > 1:
+            raise APIError(502, "incompatible_backend")
+        target = metadata.get("target")
+        if len(targets) == 1:
+            measured_target = targets.pop()
+            if target and target != measured_target:
+                raise APIError(502, "incompatible_backend")
+            target = measured_target
         return {
             "schema_version": 1,
             "task_id": task_id,
             "example_id": metadata.get("example_id"),
-            "target": metadata.get("target"),
+            "target": target,
             "state": state,
             "stage": result.stage
             if result.stage
@@ -303,16 +349,24 @@ class Adapter:
             "reason": (reason or "task_failed") if state in {"failed", "rejected"} else reason,
             "backend": "unavailable",
             "backend_identity": None,
-            "execution_mode": "unavailable",
+            "execution_mode": execution_mode,
             "result": normalized,
+            "sources": sources,
+            "checks": [
+                {
+                    "name": "baseline verification",
+                    "outcome": "failed",
+                    "reason": label(report["failure"]) if report.get("failure") else None,
+                }
+            ]
+            if state == "rejected"
+            else [],
             "downloads": {"source": source, "bundle": terminal},
         }
 
     @contextmanager
-    def download(self, task_id, kind):
+    def snapshot(self, task_id):
         identifier(task_id)
-        if kind not in {"bundle", "source"}:
-            raise APIError(400, "invalid_request")
         with self.database():
             pass
         with self.client(10) as client:
@@ -326,6 +380,8 @@ class Adapter:
             report = json.loads((directory / "report.json").read_text())
             if snapshot.get("task_id") != task_id or not isinstance(report, dict):
                 raise APIError(502, "incompatible_backend")
+            if report.get("task_id", task_id) != task_id or report.get("schema_version", 1) != 1:
+                raise APIError(502, "incompatible_backend")
             if snapshot.get("status") == "completed":
                 selected = snapshot.get("selected_source", {}).get("bundle", {})
                 selected = {**selected, "size_bytes": int(selected.get("size_bytes", -1))}
@@ -337,12 +393,22 @@ class Adapter:
                     or report.get("selected_representation") == "llvm-ir-v1"
                 ):
                     raise APIError(502, "incompatible_backend")
+            yield directory, snapshot, report
+
+    @contextmanager
+    def download(self, task_id, kind):
+        if kind not in {"bundle", "source"}:
+            raise APIError(400, "invalid_request")
+        with self.snapshot(task_id) as (directory, snapshot, report):
+            # Validate referenced summaries before publishing either attachment kind.
+            if snapshot["status"] == "completed":
+                Evidence(directory, task_id).candidates(report)
             if kind == "source":
                 output = directory / "selected-source.zip"
                 if not output.is_file():
                     raise APIError(409, "download_unavailable")
             else:
-                output = root / "bundle.zip"
+                output = directory.parent / "bundle.zip"
                 with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_STORED) as archive:
                     for path in sorted(directory.rglob("*")):
                         if path.is_file():
@@ -356,29 +422,3 @@ class Adapter:
 
 def reference(ref):
     return {"sha256": ref.sha256, "size_bytes": ref.size_bytes}
-
-
-def candidates(report):
-    rows = report.get("candidates", [])
-    if not isinstance(rows, list) or len(rows) > 100:
-        raise APIError(502, "incompatible_backend")
-    result = []
-    for row in rows:
-        try:
-            validate_task_id(row["proposal_id"])
-            labels = [row["state"], *row["reasons"]]
-            if not all(
-                isinstance(v, str) and re.fullmatch(r"[a-z][a-z0-9_]{0,99}", v) for v in labels
-            ):
-                raise ValueError()
-            result.append(
-                {
-                    "proposal_id": row["proposal_id"],
-                    "state": row["state"],
-                    "reasons": row["reasons"],
-                    "checks": [],
-                }
-            )
-        except (ValueError, KeyError, TypeError):
-            raise APIError(502, "incompatible_backend") from None
-    return result

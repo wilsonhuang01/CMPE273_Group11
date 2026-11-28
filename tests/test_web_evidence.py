@@ -1,0 +1,346 @@
+"""Synthetic task snapshots exercise evidence boundaries independently of live data."""
+
+import hashlib
+import json
+import shutil
+from pathlib import Path
+from unittest.mock import Mock
+from uuid import uuid4
+
+import pytest
+from google.protobuf.json_format import ParseDict
+from test_web import create_app, validate
+
+from compiler_optimizer.client import message_json
+from compiler_optimizer.shared.manifest import ContractError
+from compiler_optimizer.shared.transfer import content_reference
+from compiler_optimizer.shared.v1 import contracts_pb2 as pb
+from compiler_optimizer.web.adapter import Adapter, Settings
+from compiler_optimizer.web.evidence import Evidence, metric
+from compiler_optimizer.workers.package import bundle
+
+TestClient = pytest.importorskip("fastapi.testclient").TestClient
+
+
+@pytest.fixture
+def snapshot(tmp_path):
+    root = tmp_path / "snapshot"
+    (root / "artifacts").mkdir(parents=True)
+    task_id, proposal_id, job_id = (str(uuid4()) for _ in range(3))
+    catalog = {"task_id": task_id, "artifacts": []}
+
+    def put(data, kind="evidence", owner="task"):
+        if isinstance(data, dict):
+            data = json.dumps(data).encode()
+        ref = message_json(content_reference(data))
+        ref["size_bytes"] = int(ref["size_bytes"])
+        (root / "artifacts" / ref["sha256"]).write_bytes(data)
+        catalog["artifacts"].append({"artifact": ref, "kind": kind, "owner_id": owner})
+        return ref
+
+    original = put(bundle({"main.c": b"int main(void) { return 0; }\n"}), "source")
+    candidate_source = put(
+        bundle({"main.c": b"/* <script>test</script> */\nint main(void) { return 0; }\n"}),
+        "source",
+        proposal_id,
+    )
+    correctness = {
+        "schema_version": 1,
+        "task_id": task_id,
+        "proposal_id": proposal_id,
+        "candidate_source_sha256": candidate_source["sha256"],
+        "sanitizer": "undefined",
+        "checks": [
+            {"phase": "differential", "kind": "supplied", "test_id": "mixed", "passed": True},
+            {"phase": "sanitizer", "test_id": "mixed", "passed": True},
+        ],
+    }
+    correctness["compiler_image"] = "sha256:" + "a" * 64
+    environment = {
+        "native_execution": True,
+        "execution_target": "linux-aarch64",
+        "cpu_model": "Test CPU",
+        "engine_id": str(uuid4()),
+        "cpu_id": 0,
+    }
+    raw = {
+        "schema_version": 1,
+        "status": "completed",
+        "environment_before": environment,
+        "environment_after": environment.copy(),
+        "cases": {
+            "mixed": {
+                "pairs": [
+                    {
+                        "samples": {
+                            role: {
+                                "returncode": 0,
+                                "output_valid": True,
+                                "failure": None,
+                                "build_profile": "normal",
+                            }
+                            for role in ("baseline", "candidate")
+                        }
+                    }
+                    for _ in range(3)
+                ]
+            }
+        },
+    }
+    benchmark = {
+        "schema_version": 1,
+        "task_id": task_id,
+        "job_id": job_id,
+        "candidate_source_sha256": candidate_source["sha256"],
+        "compiler": {"executable": "clang", "version": "18.1.3", "target": "linux-aarch64"},
+        "compiler_image": "sha256:" + "a" * 64,
+        "raw": put(raw),
+        "plan": put({"schema_version": 1, "repetitions": 3}),
+        "analysis": {
+            "qualified": False,
+            "cases": {
+                "mixed": {
+                    "baseline_median_seconds": 1.0,
+                    "candidate_median_seconds": 0.99,
+                    "baseline_peak_memory_bytes": 1048576,
+                    "candidate_peak_memory_bytes": 1048576,
+                    "median_gain_lower_bound": -0.1,
+                    "per_case_alpha": 0.05,
+                }
+            },
+        },
+    }
+    evaluation = {
+        "schema_version": 1,
+        "task_id": task_id,
+        "proposal_id": proposal_id,
+        "recovery": None,
+        "reviews": {
+            "critic": {
+                "schema_version": 1,
+                "task_id": task_id,
+                "proposal_id": proposal_id,
+                "verdict": "approve",
+                "summary": "secret/raw-text",
+            }
+        },
+    }
+    row = {
+        "proposal_id": proposal_id,
+        "state": "excluded",
+        "reasons": ["benchmark_not_qualified"],
+        "source_sha256": candidate_source["sha256"],
+        "verification_job_id": job_id,
+        "correctness_report": put(correctness),
+        "evaluation": put(evaluation),
+        "benchmark_report": put(benchmark),
+    }
+    benchmark["correctness_sha256"] = row["correctness_report"]["sha256"]
+    row["benchmark_report"] = put(benchmark)
+    report = {
+        "schema_version": 1,
+        "task_id": task_id,
+        "status": "retained_baseline",
+        "reason": "no_reliable_improvement",
+        "selected_source": original,
+        "selected_proposal_id": None,
+        "candidates": [row],
+    }
+
+    def publish():
+        report_ref = put(report, "selection-result")
+        result = pb.OptimizationResult(
+            task_id=task_id,
+            status="completed",
+            stage="completed",
+            report_json=json.dumps({"reason": "untrusted_summary"}),
+        )
+        result.report.CopyFrom(ParseDict(report_ref, pb.ArtifactRef()))
+        result.selected_source.bundle.CopyFrom(
+            ParseDict(report["selected_source"], pb.ArtifactRef())
+        )
+        (root / "result.json").write_text(json.dumps(message_json(result)))
+        (root / "report.json").write_text(json.dumps(report))
+        (root / "selected-source.zip").write_bytes(
+            (root / "artifacts" / report["selected_source"]["sha256"]).read_bytes()
+        )
+        (root / "artifacts.json").write_text(json.dumps(catalog))
+        rpc.status.return_value = result
+
+    rpc = Mock()
+    rpc.download.side_effect = lambda _id, destination, **_: Path(
+        shutil.copytree(root, destination)
+    )
+    adapter = Adapter(Settings(ledger=tmp_path / "ledger.sqlite3"), lambda _: rpc)
+    publish()
+    return locals()
+
+
+def test_retained_result_uses_immutable_report_and_separates_candidate_measurements(snapshot):
+    task = snapshot["adapter"].get_task(snapshot["task_id"])
+    validate("task", task)
+    assert task["result"]["outcome"] == "baseline_retained"
+    assert task["result"]["reason"] == "no_reliable_improvement"
+    assert task["result"]["runtime"] is None
+    candidate = task["result"]["candidates"][0]
+    assert len(candidate["checks"]) == 3
+    assert all("generated" not in c["name"] for c in candidate["checks"])
+    measured = candidate["measurements"][0]
+    assert measured["runtime"]["baseline"] == 1000
+    assert measured["peak_memory"]["baseline"] == 1024
+    assert measured["runtime"]["repetitions"] == 3
+    assert "lower bound" in measured["runtime"]["uncertainty"]
+    assert measured["peak_memory"]["uncertainty"] is None
+    assert measured["performance_qualified"] is False
+    assert task["execution_mode"] == "native"
+    assert task["sources"]["original"] == task["sources"]["selected"]
+    assert "secret/raw-text" not in json.dumps(task)
+
+
+def test_selected_candidate_and_source_preview(snapshot):
+    snapshot["row"].update(state="eligible", reasons=[])
+    snapshot["benchmark"]["analysis"]["qualified"] = True
+    snapshot["row"]["benchmark_report"] = snapshot["put"](snapshot["benchmark"])
+    snapshot["report"].update(
+        status="selected",
+        selected_proposal_id=snapshot["proposal_id"],
+        selected_source=snapshot["candidate_source"],
+    )
+    snapshot["publish"]()
+    task = snapshot["adapter"].get_task(snapshot["task_id"])
+    validate("task", task)
+    assert task["result"]["outcome"] == "candidate_selected"
+    assert task["result"]["runtime"]["candidate"] == 990
+    assert "<script>" in task["sources"]["selected"][0]["text"]
+    assert task["sources"]["original"] != task["sources"]["selected"]
+
+
+@pytest.mark.parametrize("change", ["foreign", "wrong_task", "hash", "version"])
+def test_nested_evidence_is_registered_verified_and_versioned(snapshot, change):
+    row = snapshot["row"]
+    if change == "foreign":
+        row["correctness_report"] = {
+            "key": "sha256/bb/" + "b" * 64,
+            "sha256": "b" * 64,
+            "size_bytes": 3,
+        }
+    elif change == "hash":
+        (snapshot["root"] / "artifacts" / row["correctness_report"]["sha256"]).write_bytes(b"{}")
+    else:
+        value = {
+            **snapshot["correctness"],
+            **({"task_id": str(uuid4())} if change == "wrong_task" else {"schema_version": 9}),
+        }
+        row["correctness_report"] = snapshot["put"](value)
+    snapshot["publish"]()
+    with pytest.raises((ContractError, ValueError)):
+        Evidence(snapshot["root"], snapshot["task_id"]).candidates(snapshot["report"])
+
+
+def test_incompatible_environments_and_missing_measurements_stay_unavailable(snapshot):
+    raw = snapshot["raw"]
+    raw["environment_after"] = {**raw["environment_after"], "cpu_id": 2}
+    snapshot["benchmark"]["raw"] = snapshot["put"](raw)
+    snapshot["row"]["benchmark_report"] = snapshot["put"](snapshot["benchmark"])
+    snapshot["publish"]()
+    measured = Evidence(snapshot["root"], snapshot["task_id"]).candidates(snapshot["report"])[0][
+        "measurements"
+    ][0]
+    assert measured["runtime"] is None and measured["peak_memory"] is None
+    assert measured["performance_qualified"] is None
+
+
+def test_zero_is_a_measurement_but_missing_and_nonfinite_values_are_not():
+    assert metric({"baseline_x": 0, "candidate_x": 0}, "x", "ms", 1, 2)["baseline"] == 0
+    for value in (None, float("nan"), float("inf"), -1, True):
+        assert metric({"baseline_x": value, "candidate_x": 1}, "x", "ms", 1, 2) is None
+
+
+def test_attachment_hash_and_budget_failure(snapshot, monkeypatch):
+    http = TestClient(create_app(snapshot["adapter"]))
+    url = f"/api/v1/tasks/{snapshot['task_id']}/download"
+    reply = http.get(url)
+    assert reply.status_code == 200
+    assert reply.headers["x-content-sha256"] == hashlib.sha256(reply.content).hexdigest()
+    monkeypatch.setattr("compiler_optimizer.web.adapter.BUDGET", 10)
+    assert http.get(url).status_code == 413
+
+
+def test_emulated_measurements_cannot_qualify_performance(snapshot):
+    snapshot["raw"]["environment_before"]["native_execution"] = False
+    snapshot["raw"]["environment_after"]["native_execution"] = False
+    snapshot["benchmark"]["raw"] = snapshot["put"](snapshot["raw"])
+    snapshot["row"]["benchmark_report"] = snapshot["put"](snapshot["benchmark"])
+    snapshot["publish"]()
+    task = snapshot["adapter"].get_task(snapshot["task_id"])
+    assert task["execution_mode"] == "emulated"
+    assert task["result"]["candidates"][0]["measurements"][0]["performance_qualified"] is False
+    snapshot["benchmark"]["analysis"]["qualified"] = True
+    snapshot["row"]["benchmark_report"] = snapshot["put"](snapshot["benchmark"])
+    snapshot["publish"]()
+    with pytest.raises(ValueError, match="qualification"):
+        snapshot["adapter"].get_task(snapshot["task_id"])
+
+
+def test_multiple_workloads_are_not_aggregated_into_selected_summary(snapshot):
+    snapshot["row"].update(state="eligible", reasons=[])
+    snapshot["raw"]["cases"]["other"] = snapshot["raw"]["cases"]["mixed"]
+    snapshot["benchmark"]["analysis"]["cases"]["other"] = {
+        **snapshot["benchmark"]["analysis"]["cases"]["mixed"],
+        "baseline_median_seconds": 12,
+    }
+    snapshot["benchmark"]["raw"] = snapshot["put"](snapshot["raw"])
+    snapshot["row"]["benchmark_report"] = snapshot["put"](snapshot["benchmark"])
+    snapshot["report"].update(
+        status="selected",
+        selected_proposal_id=snapshot["proposal_id"],
+        selected_source=snapshot["candidate_source"],
+    )
+    snapshot["publish"]()
+    task = snapshot["adapter"].get_task(snapshot["task_id"])
+    assert task["result"]["runtime"] is None
+    assert len(task["result"]["candidates"][0]["measurements"]) == 2
+
+
+def test_failed_task_exposes_only_diagnostics_and_original_preview(snapshot):
+    report = {
+        "task_id": snapshot["task_id"],
+        "reason": "baseline_rejected",
+        "failure": "OUTPUT_MISMATCH",
+    }
+    result = pb.OptimizationResult(
+        task_id=snapshot["task_id"], status="failed", stage="failed", report_json=json.dumps(report)
+    )
+    snapshot["rpc"].status.return_value = result
+    (snapshot["root"] / "result.json").write_text(json.dumps(message_json(result)))
+    (snapshot["root"] / "report.json").write_text(json.dumps(report))
+    (snapshot["root"] / "selected-source.zip").unlink()
+    task = snapshot["adapter"].get_task(snapshot["task_id"])
+    validate("task", task)
+    assert task["state"] == "rejected" and task["result"] is None
+    assert task["checks"][0]["reason"] == "OUTPUT_MISMATCH"
+    assert task["sources"]["selected"] is None
+    assert task["downloads"] == {"bundle": True, "source": False}
+
+
+def test_source_preview_size_is_bounded(snapshot):
+    large = snapshot["put"](bundle({"main.c": b"x" * (128 * 1024 + 1)}), "source", "large")
+    snapshot["publish"]()
+    assert Evidence(snapshot["root"], snapshot["task_id"]).sources(large)["selected"] is None
+
+
+def test_benchmark_compiler_must_match_verified_correctness(snapshot):
+    snapshot["benchmark"]["compiler_image"] = "sha256:" + "c" * 64
+    snapshot["row"]["benchmark_report"] = snapshot["put"](snapshot["benchmark"])
+    snapshot["publish"]()
+    with pytest.raises(ContractError, match="correctness context"):
+        snapshot["adapter"].get_task(snapshot["task_id"])
+
+
+def test_baseline_retention_cannot_publish_a_different_registered_source(snapshot):
+    snapshot["report"]["selected_source"] = snapshot["candidate_source"]
+    snapshot["publish"]()
+    http = TestClient(create_app(snapshot["adapter"]))
+    url = f"/api/v1/tasks/{snapshot['task_id']}"
+    assert http.get(url).status_code == 502
+    assert http.get(url + "/download").status_code == 502

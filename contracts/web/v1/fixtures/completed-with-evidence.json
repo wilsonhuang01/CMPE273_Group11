@@ -1,0 +1,97 @@
+{
+  "schema_version": 1,
+  "task_id": "11111111-1111-4111-8111-111111111111",
+  "example_id": "sum-array",
+  "target": "linux-aarch64",
+  "state": "completed",
+  "stage": "completed",
+  "reason": "no_reliable_improvement",
+  "backend": "unavailable",
+  "backend_identity": null,
+  "execution_mode": "native",
+  "sources": {
+    "original": [
+      {
+        "name": "main.c",
+        "text": "/* synthetic fixture */\nint main(void) { return 0; }\n"
+      }
+    ],
+    "selected": [
+      {
+        "name": "main.c",
+        "text": "/* synthetic fixture */\nint main(void) { return 0; }\n"
+      }
+    ]
+  },
+  "checks": [],
+  "downloads": {
+    "source": true,
+    "bundle": true
+  },
+  "result": {
+    "outcome": "baseline_retained",
+    "reason": "no_reliable_improvement",
+    "selected_source": {
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "size_bytes": 100
+    },
+    "candidates": [
+      {
+        "proposal_id": "22222222-2222-4222-8222-222222222222",
+        "role": "performance",
+        "state": "excluded",
+        "reasons": [
+          "benchmark_not_qualified"
+        ],
+        "checks": [
+          {
+            "name": "differential: mixed (supplied)",
+            "outcome": "passed",
+            "reason": null
+          },
+          {
+            "name": "critic reviewer",
+            "outcome": "approved",
+            "reason": null
+          }
+        ],
+        "measurements": [
+          {
+            "workload": "mixed",
+            "target": "linux-aarch64",
+            "execution_mode": "native",
+            "runtime": {
+              "baseline": 12,
+              "candidate": 12.2,
+              "unit": "ms",
+              "repetitions": 15,
+              "uncertainty": "Synthetic backend lower bound: -0.1"
+            },
+            "peak_memory": null,
+            "performance_qualified": false,
+            "context": {
+              "worker": null,
+              "hardware": "synthetic CPU",
+              "compiler": "synthetic clang",
+              "image_digest": null
+            }
+          }
+        ]
+      }
+    ],
+    "checks": [],
+    "runtime": null,
+    "peak_memory": null,
+    "performance_qualified": null,
+    "context": {
+      "worker": null,
+      "hardware": null,
+      "compiler": null,
+      "image_digest": null
+    },
+    "report": {
+      "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "size_bytes": 200
+    }
+  }
+}

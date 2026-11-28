@@ -151,6 +151,10 @@
           "200": {
             "description": "Verified attachment; source ZIP or evidence ZIP",
             "headers": {
+              "X-Content-SHA256": {
+                "description": "SHA-256 of the complete attachment, computed after evidence verification",
+                "schema": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+              },
               "Content-Disposition": {
                 "schema": {
                   "type": "string"

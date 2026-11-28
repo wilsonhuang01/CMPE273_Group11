@@ -179,10 +179,34 @@
         "uncertainty"
       ]
     },
+    "source_preview": {
+      "type": ["array", "null"],
+      "maxItems": 100,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "properties": {"name": {"type": "string"}, "text": {"type": "string"}},
+        "required": ["name", "text"]
+      }
+    },
+    "measurement": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "workload": {"type": "string", "minLength": 1},
+        "target": {"enum": ["linux-aarch64", "linux-x86_64", null]},
+        "execution_mode": {"enum": ["native", "emulated", "unavailable"]},
+        "runtime": {"anyOf": [{"$ref": "#/$defs/metric"}, {"type": "null"}]},
+        "peak_memory": {"anyOf": [{"$ref": "#/$defs/metric"}, {"type": "null"}]},
+        "performance_qualified": {"type": ["boolean", "null"]},
+        "context": {"$ref": "#/$defs/result/properties/context"}
+      },
+      "required": ["workload", "target", "execution_mode", "runtime", "peak_memory", "performance_qualified", "context"]
+    },
     "candidate": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "role": {"enum": ["performance", "memory", "architecture"]},
+        "measurements": {"type": "array", "items": {"$ref": "#/$defs/measurement"}},
         "proposal_id": {
           "type": "string",
           "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
@@ -355,6 +379,12 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "sources": {
+          "type": "object", "additionalProperties": false,
+          "properties": {"original": {"$ref": "#/$defs/source_preview"}, "selected": {"$ref": "#/$defs/source_preview"}},
+          "required": ["original", "selected"]
+        },
+        "checks": {"type": "array", "items": {"$ref": "#/$defs/check"}},
         "schema_version": {
           "const": 1
         },

@@ -35,12 +35,12 @@ jobs:
       - name: Install Python package and development tools
         run: python -m pip install -c constraints.txt -e '.[dev,postgres,web]'
       - name: Test browser API and contracts
-        run: python -m pytest tests/test_web.py tests/test_website_contract.py -q
+        run: python -m pytest tests/test_web.py tests/test_web_evidence.py tests/test_website_contract.py -q
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Test durable browser submissions
-        run: node --test tests/web-submission.test.mjs
+      - name: Test browser submissions, polling, results and downloads
+        run: node --test tests/web-submission.test.mjs tests/web-polling.test.mjs tests/web-results.test.mjs
       - name: Check Python formatting and lint
         run: |
           ruff check .

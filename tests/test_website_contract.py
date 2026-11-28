@@ -78,3 +78,13 @@ def test_openapi_message_references_resolve():
         "/api/v1/tasks/{task_id}",
         "/api/v1/tasks/{task_id}/download",
     }
+
+
+def test_w07_evidence_fields_remain_strict_and_unit_labelled():
+    task = json.loads((ROOT / "fixtures/completed-with-evidence.json").read_text())
+    measurement = task["result"]["candidates"][0]["measurements"][0]
+    measurement["runtime"]["unit"] = "seconds"
+    assert not validator("task").is_valid(task)
+    measurement["runtime"]["unit"] = "ms"
+    task["sources"]["selected"][0]["html"] = "<script>bad</script>"
+    assert not validator("task").is_valid(task)

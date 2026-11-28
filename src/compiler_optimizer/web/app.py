@@ -1,5 +1,6 @@
 """HTTP boundary for the trusted-team optimizer demo."""
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -47,18 +48,20 @@ def map_error(error):
         if "budget exceeded" in str(error):
             return APIError(413, "invalid_request")
         return APIError(502, "integrity_error")
-    if isinstance(error, (ValueError, KeyError, TypeError)):
+    if isinstance(error, (ValueError, KeyError, TypeError, AttributeError)):
         return APIError(502, "incompatible_backend")
     return APIError(500, "internal_error", retryable=True)
 
 
 class DownloadResponse(FileResponse):
     def __init__(self, path, context, filename):
+        with path.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
         super().__init__(
             path,
             filename=filename,
             media_type="application/zip",
-            headers={"Cache-Control": "no-store"},
+            headers={"Cache-Control": "no-store", "X-Content-SHA256": digest},
         )
         self.context = context
 
@@ -197,6 +200,10 @@ def create_app(adapter=None):
         kind = request.query_params.get("kind", "bundle")
         context = adapter.download(task_id, kind)
         path = context.__enter__()
-        return DownloadResponse(path, context, f"task-{task_id}-{kind}.zip")
+        try:
+            return DownloadResponse(path, context, f"task-{task_id}-{kind}.zip")
+        except BaseException:
+            context.__exit__(None, None, None)
+            raise
 
     return app

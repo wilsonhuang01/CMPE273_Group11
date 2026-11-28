@@ -1,9 +1,9 @@
 # Local website demo specification (W01)
 
 Defined November 27, 2026. This specifies the first local website milestone;
-the Python API and browser intake are implemented in
-[W04/W05](website-web-service.md), while polling and result flows
-remain in [W06–W11](../backlog/website-demo.html). The [W02 API contract](website-api.md)
+the Python API, browser intake, task polling and verified result views are implemented in
+[W04–W07](website-web-service.md), while packaging and full local acceptance
+remain in [W08–W11](../backlog/website-demo.html). The [W02 API contract](website-api.md)
 defines schemas, fixtures and the AWS handoff record. It does not record a successful live
 website run. The [W03 backend baseline](website-backend-baseline.md) records
 a live RPC submission, verified downloads and capability limits.

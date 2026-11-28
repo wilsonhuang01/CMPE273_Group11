@@ -1,4 +1,4 @@
-# Local web API and browser workspace (W04–W05)
+# Local web API and browser workspace (W04–W07)
 
 Install and run from the project root using Python 3.11+:
 
@@ -17,8 +17,8 @@ catalog and durable ledger are available. This demo has no capability RPC, so th
 operator must refresh the record after backend deployment or capability changes.
 
 The service defaults to `http://127.0.0.1:8080`. It serves the browser workspace,
-its packaged assets and the four [v1 routes](website-api.md). Automatic polling and
-result presentation remain W06/W07. API errors and attachments use `no-store`.
+its packaged assets and the four [v1 routes](website-api.md), with automatic
+task polling and verified result presentation. API errors and attachments use `no-store`.
 Submissions require JSON, have a 4 KiB limit, and reject cross-origin browser
 requests. At most eight HTTP operations are admitted concurrently; excess work
 receives 429 with `Retry-After: 2`.
@@ -52,10 +52,10 @@ under the server's strict 120-second limit. Submission only waits for intake.
 
 Terminal status verifies the task-owned evidence through `OptimizerClient.download`
 before enabling downloads or mapping a cohort result. Unsupported report formats
-fail closed. The adapter summarizes candidate identities, states and reason codes;
-checks, measurements, provider provenance and compiler context remain unavailable
-in this first adapter rather than inferred. Raw evidence remains in the verified
-bundle for the result presentation work in W07. Temporary files are removed on
+fail closed. The adapter summarizes actual checks, reviewer outcomes and
+per-workload measurements with recorded execution context. Missing provenance
+and other unestablished evidence remain unavailable. Raw evidence remains in the
+verified bundle. Temporary files are removed on
 transfer failure and after HTTP attachment delivery, including disconnects.
 Transfers allow 512 MiB of registered input and 512 MiB of ZIP_STORED output.
 
@@ -63,7 +63,7 @@ Run verification with local loopback socket access:
 
 ```sh
 .venv/bin/python -m pip install -e '.[web,dev]'
-.venv/bin/pytest tests/test_web.py tests/test_website_contract.py tests/test_transfer.py -q
+.venv/bin/pytest tests/test_web.py tests/test_web_evidence.py tests/test_website_contract.py tests/test_transfer.py -q
 ```
 
 Tests cover durable concurrent/restart retries, release snapshots, environment
@@ -111,10 +111,10 @@ a fresh identity. Replacing an uncertain record requires acknowledging that the
 earlier task may already be running. This does not delete or cancel earlier tasks.
 
 Accepted submissions open `/tasks/{task_id}`. These permalinks serve the same
-workspace, work without saved browser metadata, and only perform a status GET on
-open. Refresh task status retries that read. A 404 does not start another task.
-Opening `/` with an accepted saved receipt reopens that task. W05 deliberately has
-no automatic polling or detailed result/download controls; those remain W06/W07.
+workspace, work without saved browser metadata, and perform status GETs on open.
+Refresh task status retries that read. A 404 does not start another task.
+Opening `/` with an accepted saved receipt reopens that task. W06 extends the
+initial manual status read with automatic polling; W07 adds result/download controls.
 
 Assets live in `src/compiler_optimizer/web/static/` and ship in the wheel and
 source distribution. JavaScript is buildless and has no runtime dependencies.
@@ -136,3 +136,120 @@ and displayed the same task ID with `running / optimizing`; no new POST occurred
 The desktop layout and a 390px responsive viewport were visually inspected.
 Simulated lost-receipt and storage failures are automated tests, not claims of
 live fault injection or completion of W11's full browser acceptance milestone.
+
+## Task polling and recovery (W06)
+
+The task panel leads the workspace when a task link is open. It separates the
+queued/running/completed/failed/rejected lifecycle from connection state, backend
+stage, terminal failure reason and last successful status read. Missing stages
+are explicitly unavailable. Nonterminal reasons do not imply a final task failure.
+Agent activity, reviews, recovery events and percentages are not inferred from
+global metrics or configuration; the current API supplies no such task timeline.
+
+The buildless `polling.mjs` controller only receives a status fetch capability;
+it has no submission or storage access. Each read is a same-origin GET for the
+current task ID. It permits one in-flight request and schedules the next read two
+seconds after a successful queued/running response. Browser reads have a 15-second
+abort deadline; server status RPCs retain their 10-second deadline. The current
+adapter can also perform bounded evidence transfers when verifying terminal status.
+
+Transport errors and retryable HTTP 429/500/503/504 responses preserve the previous
+lifecycle and last-read timestamp, mark that information stale, and retry with
+jittered exponential backoff from 2 to 30 seconds. `Retry-After` accepts seconds or
+an HTTP date and can extend the delay beyond that ceiling; manual retries and
+visibility changes also respect it. A successful read clears the stale marker and
+resets backoff. HTTP 404 and permanent/incompatible/integrity failures stop automatic
+reads and offer Retry status read. Errors use known safe messages, not backend text.
+
+Hidden pages abort pending reads and suspend polling. Returning resumes reads,
+subject to backoff and the same ten-minute session limit. Navigation, New run and
+page exit cancel timers and requests; late responses cannot overwrite another
+task's view. Completed, failed and rejected tasks stop automatically. After ten
+minutes, Resume polling starts another bounded observation session for the same
+task; expiry never cancels optimization. A restored page or reload reads its saved
+task link rather than resubmitting work. No RPC extension was needed for W06.
+
+Run all browser controller tests with Node 22+:
+
+```sh
+node --test tests/web-submission.test.mjs tests/web-polling.test.mjs
+```
+
+The JavaScript suite includes 20 polling tests plus 10 existing submission tests.
+Fake-clock checks cover lifecycle/reason handling, one-in-flight admission,
+backoff/jitter, Retry-After, hidden-page suspension, navigation/late-response
+cancellation, request/session deadlines, explicit resumption, malformed responses
+and permanent errors. A regression check also covers browser timer receiver binding.
+The existing 69 Python web/contract/transfer tests still pass, including the new
+module's static route. Both suites run in CI.
+
+On November 28, 2026, a live browser opened completed task
+`90093ed0-d470-4eda-a1b6-aa54173b000b`, then submitted one new example as task
+`81fa1f99-2dd3-4d2a-a4ed-e9bbdf8bd468`. Automatic GETs observed queued followed by
+running/optimizing. Stopping only the temporary web service displayed the prior
+running state as stale, retained its ID and timestamp, and offered Retry status
+read. Restarting the same web service/ledger restored Connected and status reads
+for that ID with no new submission; the task subsequently displayed Completed.
+Opening an unknown-task permalink displayed
+Task not found and a read retry control. This was a web-service outage test, not
+a live coordinator restart; coordinator/reload retry behavior is also exercised
+in the read-only controller tests. Full W11 browser acceptance remains separate.
+
+## Decisions, measurements and downloads (W07)
+
+The result panel distinguishes Candidate selected, Original retained, rejected
+baseline and failed task. Reasons come from the immutable downloaded report.
+It shows selected source/report identities, proposal exclusions, reviewer verdicts
+and the checks actually listed in registered correctness reports. Review summaries
+cannot establish generated/fuzz checks absent from those lists. Empty summaries
+are labelled unavailable, not approval.
+
+Benchmark reports are followed only through verified task-owned references.
+Runtime medians convert seconds to ms and peak RSS converts bytes to KiB.
+Observation counts exclude warmups. Backend uncertainty is labelled as a one-sided
+relative-gain lower bound, not an invented runtime or memory interval. Each proposal
+and workload retains its own measurements and context. Environment mismatches
+suppress comparison; emulation cannot qualify performance. No browser-derived
+speedup is calculated. Selected-result metrics remain unavailable for baseline
+retention or multiple workloads rather than borrowing another proposal's numbers.
+Task-scoped provider identity stays unavailable when absent.
+
+Expand Original and selected source for escaped, keyboard-scrollable previews.
+These are historical snapshots, not the current catalog source. Preview content
+is capped at 128 KiB per side; omitted previews do not remove available verified
+downloads. The native-CPU workflow still rejects unsupported compile-only/LLVM
+report formats rather than labelling them as native measurements.
+
+Download selected source includes the original when retained. Download evidence
+bundle can remain available for failed/rejected tasks without selected source.
+Both use temporary staging and existing RPC ownership, offset, size and hash
+checks. The final ZIP's `X-Content-SHA256` is checked by the browser before its
+save flow. Verified means integrity-checked and handed to the browser, not proof
+that a user saved a file. Controls prevent duplicate clicks, abort on navigation,
+and offer retry for the same task after failure. Downloads never resubmit work.
+The browser buffers at most a 512 MiB attachment and has a five-minute timeout;
+very large files remain subject to browser memory limits. Server transfer/archive
+budgets remain 512 MiB each. Temporary files are cleaned up after delivery/failure.
+
+The optional v1 additions and synthetic `completed-with-evidence` fixture are
+documented in the [browser contract](website-api.md). Run controller tests with:
+
+```sh
+node --test tests/web-submission.test.mjs tests/web-polling.test.mjs tests/web-results.test.mjs
+```
+
+Tests cover selected/retained decisions, noisy/unqualified measurements, emulation,
+separate workloads, missing/nonfinite values, foreign/corrupt/unsupported evidence,
+failed-baseline diagnostics, preview bounds, text-only rendering and attachment
+integrity/retry/cancellation. CI runs these alongside API, contract and RPC checks.
+
+On November 28, 2026, the live browser displayed Original retained for task
+`81fa1f99-2dd3-4d2a-a4ed-e9bbdf8bd468`, actual supplied differential/UBSan checks,
+reviewer approvals and unqualified per-proposal benchmark evidence. Source
+comparison showed that selected `main.c` matched the original. The browser verified
+the 603-byte selected-source attachment before handing it to the save flow.
+HTTP checks also verified the 1,895,307-byte evidence bundle. Rejected task
+`ea8826fb-d499-4c36-a344-4241dc58b746` displayed baseline rejection and OUTPUT_MISMATCH;
+its 78,255-byte diagnostic bundle verified and selected source returned 409 unavailable.
+No new optimizer task was needed for W07 verification. These are local observations;
+AWS and W11's complete acceptance matrix remain unvalidated.

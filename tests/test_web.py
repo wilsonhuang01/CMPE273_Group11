@@ -84,6 +84,8 @@ def test_browser_assets_and_permalink_do_not_submit(setup):
     for asset, media in [
         ("app.mjs", "javascript"),
         ("submission.mjs", "javascript"),
+        ("polling.mjs", "javascript"),
+        ("results.mjs", "javascript"),
         ("style.css", "text/css"),
     ]:
         response = http.get(f"/static/{asset}")
