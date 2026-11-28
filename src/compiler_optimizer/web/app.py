@@ -1,5 +1,6 @@
 """HTTP boundary for the trusted-team optimizer demo."""
 
+import asyncio
 import hashlib
 import json
 from pathlib import Path
@@ -12,9 +13,14 @@ from starlette.exceptions import HTTPException
 from starlette.staticfiles import StaticFiles
 
 from compiler_optimizer.shared.manifest import ContractError
+from compiler_optimizer.shared.transfer import MAX_PACKAGE_BYTES
 from compiler_optimizer.web.adapter import Adapter, APIError, Settings, identifier
 
 MESSAGES = {
+    "package_unavailable": (
+        "The package payload is unavailable or expired. Re-upload the same saved package, "
+        "then retry this submission identity."
+    ),
     "invalid_request": "The request is invalid or exceeds a supported limit.",
     "example_not_found": "The example is not available.",
     "task_not_found": "The task was not found in this environment.",
@@ -168,7 +174,16 @@ def create_app(adapter=None):
             if (
                 not isinstance(body, dict)
                 or set(body)
-                != {"schema_version", "request_id", "example_id", "example_sha256", "target"}
+                not in (
+                    {"schema_version", "request_id", "example_id", "example_sha256", "target"},
+                    {
+                        "schema_version",
+                        "request_id",
+                        "package_reference",
+                        "package_sha256",
+                        "target",
+                    },
+                )
                 or type(body["schema_version"]) is not int
                 or body["schema_version"] != 1
                 or not all(isinstance(body[k], str) for k in body if k != "schema_version")
@@ -177,7 +192,10 @@ def create_app(adapter=None):
             identifier(body["request_id"])
             import re
 
-            if not re.fullmatch(r"[0-9a-f]{64}", body["example_sha256"]):
+            if "package_reference" in body:
+                identifier(body["package_reference"])
+            digest = body.get("package_sha256", body.get("example_sha256"))
+            if not re.fullmatch(r"[0-9a-f]{64}", digest):
                 raise ValueError()
             if body["target"] not in {"linux-aarch64", "linux-x86_64"}:
                 raise ValueError()
@@ -186,6 +204,42 @@ def create_app(adapter=None):
         request.state.request_id = body["request_id"]
         receipt = await run_in_threadpool(adapter.submit, body)
         return JSONResponse(receipt, status_code=202, headers={"Location": receipt["status_url"]})
+
+    @app.post("/api/v1/packages")
+    async def upload_package(request: Request):
+        import re
+
+        origin = request.headers.get("origin")
+        if (
+            (origin is not None and origin != str(request.base_url).rstrip("/"))
+            or request.headers.get("sec-fetch-site") == "cross-site"
+            or request.headers.get("content-type", "").split(";")[0] != "application/zip"
+            or request.query_params
+        ):
+            raise APIError(400, "invalid_request")
+        upload_id = identifier(request.headers.get("x-upload-id", ""))
+        digest = request.headers.get("x-package-sha256", "")
+        if not re.fullmatch(r"[0-9a-f]{64}", digest):
+            raise APIError(400, "invalid_request")
+        declared = request.headers.get("content-length")
+        if declared is not None:
+            if not declared.isdigit():
+                raise APIError(400, "invalid_request")
+            if int(declared) > MAX_PACKAGE_BYTES:
+                raise APIError(413, "invalid_request")
+        data = bytearray()
+        try:
+            async with asyncio.timeout(30):
+                async for chunk in request.stream():
+                    if len(data) + len(chunk) > MAX_PACKAGE_BYTES:
+                        raise APIError(413, "invalid_request")
+                    data.extend(chunk)
+        except TimeoutError:
+            raise APIError(504, "deadline_exceeded", retryable=True) from None
+        if declared is not None and int(declared) != len(data):
+            raise APIError(400, "invalid_request")
+        receipt = await run_in_threadpool(adapter.upload_package, upload_id, digest, bytes(data))
+        return JSONResponse(receipt, status_code=201)
 
     @app.get("/api/v1/tasks/{task_id}")
     def task(task_id: str, request: Request):

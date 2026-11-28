@@ -2,8 +2,8 @@
 
 Defined November 27, 2026. This specifies the first local website milestone;
 the Python API, browser intake, task polling and verified result views are implemented in
-[W04–W07](website-web-service.md), while packaging and full local acceptance
-remain in [W08–W11](../backlog/website-demo.html). The [W02 API contract](website-api.md)
+[W04–W08](website-web-service.md), including bounded C17 package uploads. Packaging
+and full local acceptance remain in [W09–W11](../backlog/website-demo.html). The [W02 API contract](website-api.md)
 defines schemas, fixtures and the AWS handoff record. It does not record a successful live
 website run. The [W03 backend baseline](website-backend-baseline.md) records
 a live RPC submission, verified downloads and capability limits.
@@ -52,7 +52,8 @@ credentials. All modes retain the same verification and selection gates; see
 1. **Choose and preview.** Select the bundled example, read its description and
    source, inspect target/backend capability information, and activate Run.
    Show loading, ready, empty/unavailable catalog and backend-unavailable states.
-   Do not accept source edits, arbitrary paths or package uploads.
+   Do not accept source edits or arbitrary paths. W08 adds a separate bounded C17
+   ZIP validation/upload flow before submission; bundled examples remain available.
 2. **Submit.** Persist a stable request identity before sending. Disable duplicate
    clicks while pending. An accepted receipt leads to a task permalink displaying
    the task ID. An uncertain receipt offers reconciliation using the same identity;
@@ -120,7 +121,7 @@ original satisfies the successful journey. W03 records backend readiness; W11
 validates the browser journey, including disconnection, rejection, failure,
 baseline retention and unavailable measurements.
 
-Package upload is optional W08 work. Arbitrary/general C/C++ optimization, source
+The optional W08 bounded C17 package upload is implemented. Arbitrary/general C/C++ optimization, source
 editing, custom compiler flags, real GPU execution, emulated performance claims,
 RISC-V/CUDA/LLVM/MLIR browser workflows, cancellation controls, live model setup,
 multi-user tenancy and AWS deployment are outside this initial journey. Existing

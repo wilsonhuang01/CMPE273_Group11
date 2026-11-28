@@ -2,6 +2,29 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Browser API v1 messages",
   "$defs": {
+    "package_submission": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "schema_version": {"const": 1},
+        "request_id": {"$ref": "#/$defs/submission/properties/request_id"},
+        "package_reference": {"$ref": "#/$defs/submission/properties/request_id"},
+        "package_sha256": {"$ref": "#/$defs/submission/properties/example_sha256"},
+        "target": {"$ref": "#/$defs/submission/properties/target"}
+      },
+      "required": ["schema_version", "request_id", "package_reference", "package_sha256", "target"]
+    },
+    "package_receipt": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "schema_version": {"const": 1},
+        "package_reference": {"$ref": "#/$defs/submission/properties/request_id"},
+        "package_sha256": {"$ref": "#/$defs/submission/properties/example_sha256"},
+        "target": {"$ref": "#/$defs/submission/properties/target"},
+        "language": {"const": "c17"},
+        "sources": {"$ref": "#/$defs/example/properties/sources"}
+      },
+      "required": ["schema_version", "package_reference", "package_sha256", "target", "language", "sources"]
+    },
     "submission": {
       "type": "object",
       "additionalProperties": false,
@@ -691,6 +714,7 @@
                 "unsupported_target",
                 "idempotency_conflict",
                 "task_not_found",
+                "package_unavailable",
                 "download_unavailable",
                 "backend_unavailable",
                 "deadline_exceeded",
@@ -746,6 +770,8 @@
     }
   },
   "oneOf": [
+    {"$ref": "#/$defs/package_submission"},
+    {"$ref": "#/$defs/package_receipt"},
     {
       "$ref": "#/$defs/submission"
     },

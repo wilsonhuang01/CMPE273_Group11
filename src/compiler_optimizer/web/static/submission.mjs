@@ -4,11 +4,12 @@ export const UUID = /^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a
 export const TARGETS = new Set(['linux-aarch64', 'linux-x86_64']);
 
 export function validBody(body) {
-  return body && Object.keys(body).sort().join(',') ===
-    'example_id,example_sha256,request_id,schema_version,target' &&
-    body.schema_version === 1 && UUID.test(body.request_id) &&
-    body.example_id === 'sum-array' && /^[0-9a-f]{64}$/.test(body.example_sha256) &&
-    TARGETS.has(body.target);
+  if (!body || body.schema_version !== 1 || !UUID.test(body.request_id) || !TARGETS.has(body.target)) return false;
+  const keys = Object.keys(body).sort().join(',');
+  return keys === 'example_id,example_sha256,request_id,schema_version,target' &&
+    body.example_id === 'sum-array' && /^[0-9a-f]{64}$/.test(body.example_sha256) ||
+    keys === 'package_reference,package_sha256,request_id,schema_version,target' &&
+    UUID.test(body.package_reference) && /^[0-9a-f]{64}$/.test(body.package_sha256);
 }
 
 export function validReceipt(receipt, body) {
@@ -54,12 +55,15 @@ export class SubmissionFlow {
     return this.exclusive(async () => {
       let record = this.read();
       if (!record) {
-        if (!example || example.id !== 'sum-array' || !example.ready || !TARGETS.has(example.target)) {
+        if (!example || (!example.package_reference && example.id !== 'sum-array') || !example.ready || !TARGETS.has(example.target)) {
           throw new IntakeError('unsupported_target', false);
         }
         if (!this.randomUUID) throw new IntakeError('browser_unsupported', false);
-        const body = {schema_version: 1, request_id: this.randomUUID(), example_id: example.id,
-          example_sha256: example.example_sha256, target: example.target};
+        const body = example.package_reference ?
+          {schema_version: 1, request_id: this.randomUUID(), package_reference: example.package_reference,
+            package_sha256: example.package_sha256, target: example.target} :
+          {schema_version: 1, request_id: this.randomUUID(), example_id: example.id,
+            example_sha256: example.example_sha256, target: example.target};
         if (!validBody(body)) throw new IntakeError('invalid_catalog', false);
         record = {body, receipt: null};
         this.save(record); // A durable full request always precedes the first POST.

@@ -1,11 +1,13 @@
 """RPC-only optimizer access and durable, environment-bound submission identities."""
 
 import hashlib
+import io
 import json
 import os
 import re
 import sqlite3
 import tempfile
+import time
 import zipfile
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -16,13 +18,20 @@ from google.protobuf.json_format import ParseDict
 
 from compiler_optimizer.client import OptimizerClient, client_channel, message_json, prepare_upload
 from compiler_optimizer.shared.manifest import ContractError
-from compiler_optimizer.shared.transfer import validate_task_id
+from compiler_optimizer.shared.transfer import MAX_PACKAGE_BYTES, validate_task_id
 from compiler_optimizer.shared.v1 import contracts_pb2 as pb
 from compiler_optimizer.web.evidence import EMPTY_CONTEXT, Evidence, label
-from compiler_optimizer.workers.package import read_package
+from compiler_optimizer.workers.package import (
+    MAX_CONTENT_BYTES,
+    package_from_files,
+    read_package,
+    unbundle,
+)
 
 ROOT = Path(__file__).resolve().parents[3]
 BUDGET = 512 * 1024**2
+PACKAGE_TTL = 24 * 60 * 60
+PACKAGE_CAPACITY = 128 * 1024**2
 
 
 class APIError(Exception):
@@ -89,6 +98,11 @@ class Adapter:
                     "CREATE TABLE IF NOT EXISTS environment (id INTEGER PRIMARY KEY, "
                     "identity TEXT NOT NULL)"
                 )
+                db.execute(
+                    "CREATE TABLE IF NOT EXISTS packages (id TEXT PRIMARY KEY, "
+                    "upload_sha TEXT NOT NULL, package_sha TEXT NOT NULL, "
+                    "receipt TEXT NOT NULL, data BLOB, created REAL NOT NULL)"
+                )
                 db.execute("INSERT OR IGNORE INTO environment VALUES (1, ?)", (self.environment,))
                 if (
                     db.execute("SELECT identity FROM environment WHERE id=1").fetchone()[0]
@@ -129,6 +143,7 @@ class Adapter:
                 and record["readiness"]["response"]["execution_enabled"] is True
                 and record["readiness"]["response"]["infrastructure_ready"] is True
                 and record["native_capability"]["native_execution"] is True
+                and record["native_capability"]["compiler"]["language"] == "c17"
                 and target in {"linux-aarch64", "linux-x86_64"}
             )
             return target if valid else None
@@ -176,11 +191,14 @@ class Adapter:
 
     def submit(self, body):
         identifier(body["request_id"])
-        if body["example_id"] != "sum-array":
+        if "package_reference" not in body and body["example_id"] != "sum-array":
             raise APIError(404, "example_not_found")
         encoded = json.dumps(body, sort_keys=True)
         with self.database() as db:
             db.execute("BEGIN IMMEDIATE")
+            db.execute(
+                "UPDATE packages SET data=NULL WHERE created < ?", (time.time() - PACKAGE_TTL,)
+            )
             row = db.execute(
                 "SELECT environment, body, header, package FROM requests WHERE id=?",
                 (body["request_id"],),
@@ -193,9 +211,24 @@ class Adapter:
             else:
                 if body["target"] != self.capability() or self.capability() is None:
                     raise APIError(409, "unsupported_target")
-                package = read_package(self.settings.example)
+                if "package_reference" in body:
+                    identifier(body["package_reference"])
+                    uploaded = db.execute(
+                        "SELECT package_sha, data FROM packages WHERE id=?",
+                        (body["package_reference"],),
+                    ).fetchone()
+                    if not uploaded or uploaded[1] is None:
+                        # Commit lazy payload cleanup, while retaining all identity bindings.
+                        db.commit()
+                        raise APIError(409, "package_unavailable")
+                    if uploaded[0] != body["package_sha256"]:
+                        raise APIError(409, "idempotency_conflict")
+                    package = package_from_files(unbundle(uploaded[1]))
+                else:
+                    package = read_package(self.settings.example)
                 data = package.package_bundle
-                if hashlib.sha256(data).hexdigest() != body["example_sha256"]:
+                digest = body.get("package_sha256", body.get("example_sha256"))
+                if hashlib.sha256(data).hexdigest() != digest:
                     raise APIError(409, "idempotency_conflict")
                 with tempfile.TemporaryDirectory() as temp:
                     header = prepare_upload(package, Path(temp) / "request.json", body["target"])
@@ -220,6 +253,93 @@ class Adapter:
             "task_id": body["request_id"],
             "status_url": "/api/v1/tasks/" + body["request_id"],
         }
+
+    def upload_package(self, upload_id, upload_sha, data):
+        identifier(upload_id)
+        if len(data) > MAX_PACKAGE_BYTES:
+            raise APIError(413, "invalid_request")
+        if hashlib.sha256(data).hexdigest() != upload_sha:
+            raise APIError(400, "invalid_request")
+        with self.database() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute(
+                "UPDATE packages SET data=NULL WHERE created < ?", (time.time() - PACKAGE_TTL,)
+            )
+            row = db.execute(
+                "SELECT upload_sha, receipt, data FROM packages WHERE id=?", (upload_id,)
+            ).fetchone()
+            if row and row[0] != upload_sha:
+                db.commit()
+                raise APIError(409, "idempotency_conflict")
+            if row and row[2] is not None:
+                receipt = json.loads(row[1])
+                package = package_from_files(unbundle(row[2]))
+                if hashlib.sha256(package.package_bundle).hexdigest() != receipt["package_sha256"]:
+                    raise ContractError("package snapshot hash mismatch")
+                receipt["sources"] = package_preview(package)
+                return receipt
+            try:
+                # Reuse the bounded ZIP reader: no extraction, directories, links,
+                # compression, duplicate entries or traversal paths are accepted.
+                with zipfile.ZipFile(io.BytesIO(data)) as archive:
+                    if sum(e.file_size for e in archive.infolist()) > MAX_CONTENT_BYTES:
+                        raise APIError(413, "invalid_request")
+                    for entry in archive.infolist():
+                        if not entry.filename.isascii() and not entry.flag_bits & 0x800:
+                            raise ValueError("non-UTF8 archive name")
+                files = unbundle(data)
+                for name, contents in files.items():
+                    name.encode("utf-8")
+                    contents.decode("utf-8")
+                package = package_from_files(files)
+            except (ValueError, UnicodeError, ContractError, zipfile.BadZipFile):
+                raise APIError(400, "invalid_request") from None
+            target = self.capability()
+            # The current operator capability record establishes native C17 only.
+            # Future languages require explicit capability evidence, not browser flags.
+            if not target or package.manifest.language != "c17":
+                raise APIError(409, "unsupported_target")
+            canonical = package.package_bundle
+            occupied = db.execute("SELECT COALESCE(SUM(length(data)), 0) FROM packages").fetchone()[
+                0
+            ]
+            if occupied + len(canonical) > PACKAGE_CAPACITY:
+                db.commit()
+                raise APIError(429, "rate_limited", retryable=True)
+            receipt = {
+                "schema_version": 1,
+                "package_reference": upload_id,
+                "package_sha256": hashlib.sha256(canonical).hexdigest(),
+                "target": target,
+                "language": "c17",
+                "sources": package_preview(package),
+            }
+            # Retain identity/target metadata, not source previews, after payload expiry.
+            encoded = json.dumps({key: value for key, value in receipt.items() if key != "sources"})
+            if row:
+                # An identical re-upload restores an expired payload/reference.
+                prior = json.loads(row[1])
+                if prior["package_sha256"] != receipt["package_sha256"]:
+                    raise APIError(409, "idempotency_conflict")
+                receipt = {**prior, "sources": receipt["sources"]}
+                db.execute(
+                    "UPDATE packages SET data=?, created=? WHERE id=?",
+                    (canonical, time.time(), upload_id),
+                )
+            else:
+                db.execute(
+                    "INSERT INTO packages VALUES (?, ?, ?, ?, ?, ?)",
+                    (
+                        upload_id,
+                        upload_sha,
+                        receipt["package_sha256"],
+                        encoded,
+                        canonical,
+                        time.time(),
+                    ),
+                )
+            db.commit()
+        return receipt
 
     def get_task(self, task_id):
         identifier(task_id)
@@ -422,3 +542,12 @@ class Adapter:
 
 def reference(ref):
     return {"sha256": ref.sha256, "size_bytes": ref.size_bytes}
+
+
+def package_preview(package):
+    if sum(map(len, package.sources.values())) > 128 * 1024:
+        return []
+    return [
+        {"name": name, "text": data.decode("utf-8")}
+        for name, data in sorted(package.sources.items())
+    ]

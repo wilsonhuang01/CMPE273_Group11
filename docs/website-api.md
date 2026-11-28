@@ -21,7 +21,8 @@ Additive optional fields can extend v1; changed required fields or meanings need
 All JSON envelopes carry `schema_version: 1`. Browser URLs are same-origin and
 relative. The Python service holds all endpoint, CA and token configuration.
 Return `Cache-Control: no-store` for API responses and attachments; accept JSON
-submission bodies only, at most 4 KiB. Enforce same-origin POST requests. No token,
+task submission bodies only, at most 4 KiB. W08's separate package endpoint accepts
+bounded ZIP bytes as described below. Enforce same-origin POST requests. No token,
 raw provider response, stack trace, coordinator path or backend error text is
 returned to the browser. Source preview strings are rendered using text nodes.
 
@@ -102,6 +103,54 @@ integrity check, not a signature. UI states distinguish pending/unavailable,
 downloading, verified handoff and failed transfer. Retrying never resubmits a task.
 
 ## Durable submission identity
+
+### W08 package upload extension
+
+`POST /api/v1/packages` accepts raw `application/zip`, not multipart fields or paths.
+Supply a canonical nonzero UUID in `X-Upload-ID` and SHA-256 of the exact uploaded
+ZIP bytes in `X-Package-SHA256`. The response is HTTP 201 `package_receipt`, including
+on an identical retry: `schema_version`, `package_reference` (the upload UUID),
+`package_sha256` (the deterministic canonical bundle digest), validated native
+`target`, `language: c17` and bounded source previews. Upload validates/stages only;
+it performs no coordinator RPC or compilation and creates no optimizer task.
+
+Use the existing optimizer ZIP format: ZIP_STORED regular files, normalized relative
+paths, a v1 `submission.json`, required source and stdin/expected-output fixtures.
+Reusing `unbundle`/`package_from_files` rejects traversal, duplicates, links,
+directory entries, compression, missing files and unknown manifest options.
+This browser extension requires UTF-8 text and UTF-8-marked non-ASCII ZIP names.
+The current capability record establishes native C17 only; C++/CUDA uploads fail
+closed. Neither compiler flags nor provider/verification-policy overrides are added.
+
+Limits are 100 entries, 10 MiB of file contents, 12 MiB of ZIP bytes and a 30-second
+body-read deadline. The service admits at most eight concurrent HTTP operations.
+Unclaimed package payloads share a 128 MiB staging quota. Invalid input is 400,
+known size overflow is 413, unvalidated capability/language is 409
+`unsupported_target`, and capacity is 429 with Retry-After. Errors remain sanitized.
+Request bytes stay in bounded memory and are never extracted into temporary paths.
+
+Staged payloads expire after 24 hours, with lazy cleanup on upload/submission.
+Only upload identity/digest/target metadata is retained after expiry, not source
+previews. SQLite free pages are reused; this is not secure erasure or a background
+cleanup job. An identical re-upload restores the same reference and receipt;
+changing its ZIP bytes returns 409 `idempotency_conflict`. Bindings remain in the
+environment-bound ledger for the deployment lifetime.
+
+An uploaded task uses the new `package_submission` variant, which replaces
+`example_id`/`example_sha256` with `package_reference`/`package_sha256` and preserves
+`schema_version`, `request_id` and `target`. Mixing the variants or adding paths,
+credentials or compiler options is invalid. Existing example bodies are unchanged.
+An expired/missing reference returns 409 `package_unavailable` before RPC: re-upload
+the saved ZIP and retry the same task body/identity. Once the request ledger has
+bound its own complete snapshot/header, that snapshot survives staging expiry.
+
+The browser commits one active ZIP Blob and upload identity to IndexedDB before
+upload; localStorage continues to hold the full task submission body. Web Locks
+coordinate both flows. Reload reads these stores but sends nothing automatically.
+An uncertain upload receipt offers explicit same-identity re-upload; uncertain task
+intake offers the existing same-identity submission retry. Selecting a different
+ZIP is a distinct upload, and cannot replace an active task's package. Browser
+validation is supplementary: the adapter and coordinator both enforce their limits.
 
 Before sending, the browser persists a cryptographically random UUID request ID
 and the full submission body. Retry after timeout, disconnect, lost receipt or

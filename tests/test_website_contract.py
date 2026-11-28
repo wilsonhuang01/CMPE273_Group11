@@ -18,7 +18,12 @@ def validator(name):
 @pytest.mark.parametrize("path", sorted((ROOT / "fixtures").glob("*.json")), ids=lambda p: p.stem)
 def test_browser_fixture(path):
     Draft202012Validator.check_schema(SCHEMA)
-    name = path.stem if path.stem in {"submission", "receipt", "examples", "error"} else "task"
+    name = (
+        path.stem
+        if path.stem
+        in {"submission", "receipt", "examples", "error", "package_submission", "package_receipt"}
+        else "task"
+    )
     validator(name).validate(json.loads(path.read_text()))
 
 
@@ -77,6 +82,7 @@ def test_openapi_message_references_resolve():
         "/api/v1/tasks",
         "/api/v1/tasks/{task_id}",
         "/api/v1/tasks/{task_id}/download",
+        "/api/v1/packages",
     }
 
 
@@ -88,3 +94,14 @@ def test_w07_evidence_fields_remain_strict_and_unit_labelled():
     measurement["runtime"]["unit"] = "ms"
     task["sources"]["selected"][0]["html"] = "<script>bad</script>"
     assert not validator("task").is_valid(task)
+
+
+def test_uploaded_submissions_cannot_mix_examples_paths_or_credentials():
+    body = json.loads((ROOT / "fixtures/package_submission.json").read_text())
+    for change in (
+        {"example_id": "sum-array"},
+        {"package_reference": "../path"},
+        {"token": "secret"},
+        {"compiler_flags": ["-unsafe"]},
+    ):
+        assert not validator("package_submission").is_valid({**body, **change})

@@ -1,9 +1,14 @@
 import {SubmissionFlow, STORAGE_KEY, UUID, TARGETS} from './submission.mjs';
 import {TaskPoller} from './polling.mjs';
 import {DownloadController, renderResults, saveAttachment} from './results.mjs';
+import {PackageFlow, browserPackageStore} from './packages.mjs';
 
 const $ = id => document.getElementById(id);
 const errors = {
+  package_unavailable: 'The package payload expired or is unavailable. Retry the saved package upload, then retry this same submission.',
+  invalid_package: 'Choose a non-empty optimizer ZIP package, no larger than 12 MiB.',
+  upload_storage_unavailable: 'Package storage is unavailable. Enable IndexedDB site storage to save and retry uploads. Bundled examples are still available.',
+  upload_uncertain: 'The upload receipt was not confirmed. Retry the saved package upload; it keeps the same ZIP and identity and does not start a task.',
   storage_unavailable: 'Browser storage is unavailable or the saved request is invalid. No new identity will be sent. Enable site storage, or use New run to explicitly replace the saved request.',
   browser_unsupported: 'Submission requires a secure browser with Web Locks and cryptographic UUID support. Open this service on localhost or HTTPS in a current browser.',
   unsupported_target: 'This target is unavailable. Reload examples after the operator validates native capability.',
@@ -17,6 +22,8 @@ const errors = {
   rate_limited: 'The service is busy. Wait briefly, then retry the same submission.',
 };
 let catalog = [], saved = null, busy = false, storageFailed = false, taskId = null;
+let packageRecord = null, uploaded = null, uploadBusy = false, uploadStorageFailed = false;
+let packageLoading = true;
 let renderedTask = null, lastTaskState = null, downloading = false;
 const downloads = new DownloadController({save: saveAttachment, onChange: state => {
   downloading = state === 'downloading';
@@ -43,6 +50,8 @@ const flow = new SubmissionFlow({
   locks: navigator.locks, fetcher: (...args) => fetch(...args),
   randomUUID: globalThis.crypto?.randomUUID?.bind(globalThis.crypto),
 });
+const packageFlow = new PackageFlow({store: browserPackageStore(), locks: navigator.locks,
+  hasSubmission: () => !!flow.read()});
 const poller = new TaskPoller({visible: !document.hidden, onChange: showTask});
 
 const lifecycle = {
@@ -102,14 +111,34 @@ function readSaved() {
   catch (error) { storageFailed = true; notice(errors[error.code], true); }
 }
 
-function selected() { return catalog.find(item => item.id === $('example').value); }
+function selected() { return uploaded || catalog.find(item => item.id === $('example').value); }
+
+function setPackage(record) {
+  packageRecord = record;
+  uploaded = record?.receipt ? {...record.receipt, ready: true, backend: 'unavailable',
+    performance_qualified: false, description: 'Uploaded C17 package. The saved package is used for this run.'} : null;
+  text('package-status', record?.receipt ? `Package validated and saved: ${record.receipt.package_sha256}. Select Run to start optimization.` :
+    record ? `Saved ZIP awaiting upload receipt (${record.id}). Retry the saved upload; nothing is resent automatically.` : 'No uploaded package selected.');
+  preview();
+}
 
 function render() {
   const example = selected();
   $('submission-form').setAttribute('aria-busy', String(busy));
-  $('example').disabled = busy || !!saved || !catalog.length || !!taskId;
-  $('run').disabled = busy || !!saved || storageFailed || !!taskId || !example?.ready || !TARGETS.has(example?.target);
-  $('run').textContent = busy ? 'Submitting…' : 'Run example';
+  $('example').disabled = busy || uploadBusy || !!packageRecord || !!saved || !catalog.length || !!taskId;
+  $('run').disabled = busy || uploadBusy || packageLoading || !!saved || storageFailed || !!taskId ||
+    !!$('package-file').files.length || !!packageRecord && !uploaded || !example?.ready || !TARGETS.has(example?.target);
+  $('run').textContent = busy ? 'Submitting…' : uploaded ? 'Run uploaded package' : 'Run example';
+  const packageLocked = busy || uploadBusy || packageLoading || !!saved || !!taskId || uploadStorageFailed;
+  $('package-file').disabled = packageLocked;
+  $('upload-package').disabled = packageLocked || !$('package-file').files.length;
+  $('upload-package').textContent = uploadBusy ? 'Validating package…' : 'Validate and save package';
+  $('retry-package').hidden = !packageRecord;
+  $('retry-package').disabled = busy || uploadBusy || uploadStorageFailed ||
+    !!saved && (!!saved.receipt || saved.body.package_reference !== packageRecord?.id) ||
+    !!taskId && (!saved || saved.body.package_reference !== packageRecord?.id);
+  $('use-example').hidden = !packageRecord;
+  $('use-example').disabled = packageLocked;
   $('retry').hidden = !saved || !!saved.receipt || storageFailed || (!!taskId && taskId !== saved.body.request_id);
   $('retry').disabled = busy;
   $('new-run').hidden = !saved && !taskId && !storageFailed;
@@ -118,12 +147,13 @@ function render() {
   if (saved) {
     $('request-id').textContent = saved.body.request_id;
     $('saved-detail').textContent = saved.receipt ? 'Receipt saved. Reopen the task at any time.' :
-      `A receipt has not been confirmed. Retry reuses ${saved.body.target} and package ${saved.body.example_sha256}. The preview shows the current bundled source.`;
+      `A receipt has not been confirmed. Retry reuses ${saved.body.target} and package ${saved.body.package_sha256 || saved.body.example_sha256}. The task's saved snapshot remains authoritative.`;
   }
 }
 
 function preview() {
   const item = selected();
+  text('source-title', uploaded ? 'Uploaded package preview' : 'Source preview');
   $('description').textContent = item?.description || 'No bundled examples are available.';
   $('target').textContent = item?.target ? `${item.target} · native CPU` : 'Unavailable';
   $('backend').textContent = ({deterministic: 'Deterministic rules; no live model calls.',
@@ -133,6 +163,11 @@ function preview() {
   $('availability').textContent = item?.ready ? 'Native capability validated. Ready to submit.' :
     item?.unavailable_reason || 'No available target. Ask the operator to validate capability, then reload examples.';
   $('sources').replaceChildren();
+  if (!item?.sources?.length) {
+    const empty = document.createElement('p'); empty.className = 'muted';
+    empty.textContent = uploaded ? 'Preview unavailable: source content exceeds the 128 KiB preview budget. The validated package can still be submitted.' : 'Source preview unavailable.';
+    $('sources').append(empty);
+  }
   for (const source of item?.sources || []) {
     const name = document.createElement('p'); name.className = 'source-name'; name.textContent = source.name;
     const pre = document.createElement('pre'); pre.tabIndex = 0;
@@ -178,7 +213,9 @@ function openTask(id, navigate = false) {
 }
 
 async function submit() {
-  if (busy || taskId && (!saved || saved.body.request_id !== taskId)) return;
+  if (busy || uploadBusy || packageLoading || !saved &&
+      (!!$('package-file').files.length || packageRecord && !uploaded) ||
+      taskId && (!saved || saved.body.request_id !== taskId)) return;
   busy = true; render(); notice('Saving submission identity and requesting intake…');
   try {
     const record = await flow.submit(selected());
@@ -195,6 +232,31 @@ $('submission-form').addEventListener('submit', event => { event.preventDefault(
 $('retry').addEventListener('click', () => { void submit(); });
 $('example').addEventListener('change', preview);
 $('reload-catalog').addEventListener('click', loadCatalog);
+$('package-file').addEventListener('change', render);
+async function uploadPackage(retry = false) {
+  if (busy || uploadBusy) return;
+  uploadBusy = true; render(); text('package-status', 'Saving ZIP and validating the package…');
+  try {
+    const prepared = retry ? await packageFlow.read() : await packageFlow.prepare($('package-file').files[0]);
+    if (!prepared) throw new Error('invalid_package');
+    setPackage(prepared);
+    const record = await packageFlow.upload(prepared.id);
+    uploadStorageFailed = false; $('package-file').value = ''; setPackage(record);
+  } catch (error) {
+    try { setPackage(await packageFlow.read()); } catch { uploadStorageFailed = true; }
+    text('package-status', error.code === 'invalid_request' ?
+      'Package rejected. Check ZIP_STORED regular files, UTF-8 text, manifest and required fixtures; select a corrected ZIP.' :
+      error.code === 'unsupported_target' ? 'Uploads require validated native C17 capability. C++ and CUDA uploads are not supported by this capability record.' :
+      errors[error.code] || 'Package rejected. Check ZIP format, manifest and required fixtures. Then retry or select a corrected package.');
+  } finally { uploadBusy = false; render(); }
+}
+$('upload-package').addEventListener('click', () => { void uploadPackage(); });
+$('retry-package').addEventListener('click', () => { void uploadPackage(true); });
+$('use-example').addEventListener('click', async () => {
+  if (busy || uploadBusy || saved || taskId) return;
+  try { await packageFlow.clear(); $('package-file').value = ''; setPackage(null); }
+  catch { text('package-status', errors.upload_storage_unavailable); }
+});
 $('refresh-task').addEventListener('click', () => { void poller.retry(); });
 for (const kind of ['source', 'bundle']) $('download-' + kind).addEventListener('click', () => {
   if (taskId && !lastTaskState?.stale && lastTaskState?.task?.downloads?.[kind]) void downloads.download(taskId, kind);
@@ -235,3 +297,6 @@ if (saved && !storageFailed) notice(saved.receipt ? 'A previous receipt is saved
 route();
 if (saved?.receipt && location.pathname === '/') openTask(saved.receipt.task_id, true);
 void loadCatalog();
+void packageFlow.read().then(setPackage).catch(() => {
+  uploadStorageFailed = true; text('package-status', errors.upload_storage_unavailable); render();
+}).finally(() => { packageLoading = false; render(); });

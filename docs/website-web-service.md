@@ -1,4 +1,4 @@
-# Local web API and browser workspace (W04–W07)
+# Local web API and browser workspace (W04–W08)
 
 Install and run from the project root using Python 3.11+:
 
@@ -17,10 +17,11 @@ catalog and durable ledger are available. This demo has no capability RPC, so th
 operator must refresh the record after backend deployment or capability changes.
 
 The service defaults to `http://127.0.0.1:8080`. It serves the browser workspace,
-its packaged assets and the four [v1 routes](website-api.md), with automatic
+its packaged assets and the five [v1 routes](website-api.md), with automatic
 task polling and verified result presentation. API errors and attachments use `no-store`.
-Submissions require JSON, have a 4 KiB limit, and reject cross-origin browser
-requests. At most eight HTTP operations are admitted concurrently; excess work
+Task submissions require JSON and have a 4 KiB limit; package uploads use a separate
+bounded ZIP endpoint. Both reject cross-origin browser requests.
+At most eight HTTP operations are admitted concurrently; excess work
 receives 429 with `Retry-After: 2`.
 
 Configuration is exclusively server-side:
@@ -63,7 +64,7 @@ Run verification with local loopback socket access:
 
 ```sh
 .venv/bin/python -m pip install -e '.[web,dev]'
-.venv/bin/pytest tests/test_web.py tests/test_web_evidence.py tests/test_website_contract.py tests/test_transfer.py -q
+.venv/bin/pytest tests/test_web.py tests/test_web_evidence.py tests/test_web_packages.py tests/test_website_contract.py tests/test_transfer.py -q
 ```
 
 Tests cover durable concurrent/restart retries, release snapshots, environment
@@ -253,3 +254,76 @@ HTTP checks also verified the 1,895,307-byte evidence bundle. Rejected task
 its 78,255-byte diagnostic bundle verified and selected source returned 409 unavailable.
 No new optimizer task was needed for W07 verification. These are local observations;
 AWS and W11's complete acceptance matrix remain unvalidated.
+
+## Bounded package uploads (W08)
+
+Choose a Package ZIP, then select Validate and save package. This saves the ZIP
+and upload identity to IndexedDB before asking the server to validate it. Validation
+does not run the optimizer. Inspect the escaped uploaded source preview and native
+target, then choose Run uploaded package. Polling, task permalinks, result mapping
+and verified downloads use the same workflow as bundled examples. Uploaded tasks
+have `example_id: null`; their verified original source comes from their task bundle.
+
+The current browser upload scope is UTF-8 native C17 packages with a valid v1
+manifest, supplied tests and benchmark fixture. C++ and CUDA are unsupported by
+the recorded C17 capability and are rejected. Source editing, arbitrary compiler
+flags and filesystem paths are not accepted. Uploaded programs execute only through
+the existing coordinator/worker sandbox and frozen policies, never in the web process.
+
+Generate the optimizer's ZIP_STORED package format from a submission directory:
+
+```sh
+.venv/bin/python - examples/sum-array var/website-demo/upload.zip <<'PY'
+import sys
+from pathlib import Path
+from compiler_optimizer.workers.package import read_package
+output = Path(sys.argv[2])
+output.parent.mkdir(parents=True, exist_ok=True)
+with output.open('xb') as stream:
+    stream.write(read_package(sys.argv[1]).package_bundle)
+PY
+```
+
+Use your own directory as the first argument and a fresh output filename. Normal
+OS-generated compressed ZIPs, symlinks and directory entries are not this format.
+The source format and manifest validators are shared with the existing RPC client.
+Limits are 100 files, 10 MiB contents and 12 MiB archive bytes; the server also
+enforces a 30-second body-read deadline and eight concurrent HTTP operations.
+
+Browser storage retains one active ZIP (at most 12 MiB), its SHA-256/upload UUID
+and receipt, independently of the small task body in localStorage. Reload restores
+the package and offers retry without automatic POSTs. Lost receipts and explicit
+re-uploads preserve identity and bytes. Cross-tab locks prevent replacing a pending
+task's package or uploading a different tab's newly selected ZIP by mistake.
+Discard upload and use bundled example explicitly clears the browser ZIP; it does
+not delete any task. Storage failure prevents upload but leaves bundled examples usable.
+
+The adapter stages canonical package snapshots in its own ledger, with a shared
+128 MiB payload quota. Payloads expire after 24 hours and are lazily cleared on the
+next upload/submission; identity tombstones remain. Source previews are regenerated
+from live payloads rather than retained in tombstones. An identical re-upload
+rehydrates the same reference. Expired references return `package_unavailable`
+before RPC; retry the saved upload, then the same saved task submission. Once intake
+has bound its own durable package/header, its retries no longer need staging data.
+Durable request history still needs operator-managed disk capacity, as in W04.
+
+Run JavaScript tests with:
+
+```sh
+node --test tests/web-submission.test.mjs tests/web-polling.test.mjs tests/web-results.test.mjs tests/web-packages.test.mjs
+```
+
+W08 tests cover malformed/traversing/duplicate/link/compressed/over-count ZIPs,
+unsupported text/name encodings and manifests, body/contents limits, origin/header
+checks, deadlines, quota, expiry/rehydration, concurrent/restart/lost-receipt retries,
+browser storage failures and uploaded-package submission/status/download through
+an actual test gRPC service. Synthetic contract fixtures cover both new envelopes.
+
+On November 28, 2026, the live browser validated a modified sum-array ZIP with digest
+`aa3d34ff9690d1241cb4efd3ea1ef3b429e4333326c4fedd8ce501af4efe3d51`.
+Reload restored its IndexedDB snapshot/receipt without another POST. Selecting Run
+created task `436311d4-205a-4ea5-bf1c-c6302b6d98ae`, which completed with the baseline
+retained. Its original/selected source contained the uploaded marker comment.
+HTTP verification confirmed SHA-256 for the 642-byte selected-source ZIP and
+1,895,657-byte evidence bundle. The validation POST alone created no optimizer task.
+The local capability record was used; AWS and full W11 acceptance remain separate.

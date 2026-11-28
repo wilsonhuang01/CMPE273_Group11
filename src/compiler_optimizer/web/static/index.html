@@ -58,6 +58,16 @@
           <button id="run" type="submit" disabled>Run example</button>
         </form>
         <button id="reload-catalog" class="secondary" type="button">Reload examples</button>
+        <section class="saved" aria-labelledby="package-title">
+          <h3 id="package-title">Or upload a C17 package</h3>
+          <p>Use the optimizer ZIP format: ZIP_STORED regular files, a submission.json manifest, sources and test fixtures. At most 100 files, 10 MiB of contents and 12 MiB of ZIP data. Validation does not start a task.</p>
+          <label for="package-file">Package ZIP</label>
+          <input id="package-file" type="file" accept=".zip,application/zip">
+          <button id="upload-package" type="button" class="secondary" disabled>Validate and save package</button>
+          <p id="package-status" role="status" aria-live="polite">No uploaded package selected.</p>
+          <button id="retry-package" type="button" class="secondary" hidden>Retry saved package upload</button>
+          <button id="use-example" type="button" class="secondary" hidden>Discard upload and use bundled example</button>
+        </section>
         <section id="saved-request" class="saved" hidden aria-labelledby="saved-title">
           <h3 id="saved-title">Saved submission</h3><p id="saved-detail"></p>
           <p class="identity" id="request-id"></p>
@@ -70,7 +80,7 @@
         <div id="sources"><p class="muted">Select an example to inspect its source.</p></div>
       </section>
     </div>
-    <footer>Bundled examples only. A completed run can retain the original when no reliable improvement is found.</footer>
+    <footer>Bundled examples and validated C17 packages. A completed run can retain the original when no reliable improvement is found.</footer>
   </main>
 </body>
 </html>

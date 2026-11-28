@@ -3,6 +3,8 @@
 body { margin: 0; }
 a { color: #155d93; text-underline-offset: .2em; }
 button, select { font: inherit; }
+input[type="file"] { width: 100%; font: inherit; margin: .5rem 0; }
+#package-status { overflow-wrap: anywhere; }
 button, a, select { -webkit-tap-highlight-color: transparent; }
 :focus-visible { outline: 3px solid #b85006; outline-offset: 4px; }
 [hidden] { display: none !important; }
