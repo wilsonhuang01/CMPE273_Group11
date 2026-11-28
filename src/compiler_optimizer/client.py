@@ -119,7 +119,7 @@ def _write_selected_ir(data, report, refs, artifacts, staging):
 
 
 class OptimizerClient:
-    def __init__(self, channel, *, token="", timeout=60):
+    def __init__(self, channel, *, token="", timeout=60, status_timeout=None):
         validate_token(token)
         require(
             math.isfinite(timeout) and 0 < timeout <= MAX_TRANSFER_SECONDS, "invalid RPC timeout"
@@ -128,6 +128,11 @@ class OptimizerClient:
         self.transfer = rpc.ArtifactTransferServiceStub(channel)
         self.metadata = (("authorization", "Bearer " + token),) if token else ()
         self.timeout = timeout
+        self.status_timeout = timeout if status_timeout is None else status_timeout
+        require(
+            math.isfinite(self.status_timeout) and 0 < self.status_timeout <= timeout,
+            "invalid status RPC timeout",
+        )
 
     def submit(self, header, data):
         validate_upload_header(header)
@@ -145,7 +150,9 @@ class OptimizerClient:
     def status(self, task_id):
         validate_task_id(task_id)
         result = self.coordinator.GetOptimizationResult(
-            pb.OptimizationQuery(task_id=task_id), timeout=self.timeout, metadata=self.metadata
+            pb.OptimizationQuery(task_id=task_id),
+            timeout=self.status_timeout,
+            metadata=self.metadata,
         )
         require(result.task_id == task_id, "status belongs to another task")
         return result

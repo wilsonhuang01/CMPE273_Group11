@@ -1,7 +1,7 @@
 # Browser API and optimizer handoff (W02)
 
 This is the version 1 implementation contract for W04 and the future AWS
-adapter. It defines planned routes, not a running server. The
+adapter. W04 implements these routes in the [local web service](website-web-service.md). The
 [W01 journey](website-demo.md) remains the product scope. Local development and
 fixture validation need no AWS resources. AWS compatibility is pending deployment
 handoff, not established by this document.

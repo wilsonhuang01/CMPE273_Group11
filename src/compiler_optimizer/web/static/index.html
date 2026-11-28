@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Preview a bundled C example and submit a native optimization run.">
+  <title>Compiler optimizer</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/static/style.css">
+  <script type="module" src="/static/app.mjs"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to workspace</a>
+  <header class="masthead"><a href="/" class="brand">Compiler optimizer</a><span>Local workspace</span></header>
+  <main id="main">
+    <div class="intro"><p class="eyebrow">Native C optimization</p><h1>Start with a small program.</h1>
+    <p>Preview the source, check the available target, then run the optimizer. Verification comes before selection; the original may be retained.</p></div>
+    <div id="notice" class="notice" role="status" aria-live="polite" aria-atomic="true">Loading available examples…</div>
+    <noscript><p class="notice">Enable JavaScript to choose and submit an example.</p></noscript>
+    <div class="workspace">
+      <section class="panel setup" aria-labelledby="setup-title">
+        <h2 id="setup-title">Choose an example</h2>
+        <form id="submission-form">
+          <label for="example">Bundled example</label>
+          <select id="example" disabled><option>Loading examples…</option></select>
+          <p id="description" class="muted">Source and capability information will appear here.</p>
+          <dl class="capabilities">
+            <dt>Execution target</dt><dd id="target">Unavailable</dd>
+            <dt>Backend identity</dt><dd id="backend">Unavailable</dd>
+            <dt>Performance qualification</dt><dd id="qualification">Not established</dd>
+          </dl>
+          <p id="availability">Checking availability…</p>
+          <button id="run" type="submit" disabled>Run example</button>
+        </form>
+        <button id="reload-catalog" class="secondary" type="button">Reload examples</button>
+        <section id="saved-request" class="saved" hidden aria-labelledby="saved-title">
+          <h3 id="saved-title">Saved submission</h3><p id="saved-detail"></p>
+          <p class="identity" id="request-id"></p>
+          <button id="retry" type="button" hidden>Retry same submission</button>
+        </section>
+        <button id="new-run" class="secondary" type="button" hidden>New run</button>
+      </section>
+      <section class="panel source-panel" aria-labelledby="source-title">
+        <div class="panel-heading"><h2 id="source-title">Source preview</h2><span>Read only</span></div>
+        <div id="sources"><p class="muted">Select an example to inspect its source.</p></div>
+      </section>
+    </div>
+    <section id="task" class="panel task-panel" hidden aria-labelledby="task-title">
+      <h2 id="task-title" tabindex="-1">Your task</h2><p id="task-id" class="identity"></p>
+      <a id="permalink">Open task permalink</a>
+      <p id="task-status" role="status" aria-live="polite">Reading task…</p>
+      <button id="refresh-task" type="button" class="secondary">Refresh task status</button>
+      <p class="muted">This page reads status on open or refresh. Your task continues when you leave.</p>
+    </section>
+    <footer>Bundled examples only. A completed run can retain the original when no reliable improvement is found.</footer>
+  </main>
+</body>
+</html>

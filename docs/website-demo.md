@@ -1,8 +1,9 @@
 # Local website demo specification (W01)
 
 Defined November 27, 2026. This specifies the first local website milestone;
-the browser UI and Python API are planned in
-[W04–W11](../backlog/website-demo.html). The [W02 API contract](website-api.md)
+the Python API and browser intake are implemented in
+[W04/W05](website-web-service.md), while polling and result flows
+remain in [W06–W11](../backlog/website-demo.html). The [W02 API contract](website-api.md)
 defines schemas, fixtures and the AWS handoff record. It does not record a successful live
 website run. The [W03 backend baseline](website-backend-baseline.md) records
 a live RPC submission, verified downloads and capability limits.
@@ -19,14 +20,15 @@ adds the coordinator's frozen checks. Only `mixed` is a manifest benchmark input
 No second example or C++ demo is required for this milestone, although the
 backend supports a bounded C17/C++17 subset.
 
-Use plain HTML/CSS/JavaScript in `web/` and a Python FastAPI adapter in
+Use buildless HTML/CSS/JavaScript, packaged under `src/compiler_optimizer/web/static/`,
+and a Python FastAPI adapter in
 `src/compiler_optimizer/web/`. Serve assets and the browser API from one origin.
 The adapter uses the existing `OptimizerClient` and task-scoped transfer RPCs;
 the coordinator owns execution, recovery and selection. The local endpoint is
 `127.0.0.1:50052` (`./project serve`), as described in
 [automatic execution](automatic-execution.md). Compose port 50051 is intake-only
 by default. The adapter never reads coordinator SQLite/CAS directories or invokes
-the compiler directly. These web directories and commands remain future work.
+the compiler directly. Run the API and browser workspace with `./project web`.
 
 Offer only the deployment's available **native Linux CPU** target: `linux-aarch64`
 on an ARM64 Docker engine or `linux-x86_64` on an x86-64 engine, after backend
