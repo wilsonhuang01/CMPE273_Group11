@@ -350,6 +350,9 @@ def test_activity_uses_verified_receipts_and_redacts_recovery_secrets(snapshot):
     s = snapshot
     identity = "model-v1:bedrock:us.amazon.nova-micro-v1:0"
     receipt = {
+        "started_at_ms": 1000,
+        "finished_at_ms": 2250,
+        "duration_ms": 1250,
         "schema_version": 1,
         "role": "performance",
         "operation": s["proposal_id"],
@@ -398,6 +401,12 @@ def test_activity_uses_verified_receipts_and_redacts_recovery_secrets(snapshot):
     assert task["backend"] == "model"
     assert task["backend_identity"] == identity
     assert {a["status"] for a in task["agent_activity"]} == {"completed", "failed"}
+    completed = next(a for a in task["agent_activity"] if a["status"] == "completed")
+    assert completed["started_at_ms"] == 1000
+    assert completed["finished_at_ms"] == 2250
+    assert completed["duration_ms"] == 1250
+    failed = next(a for a in task["agent_activity"] if a["status"] == "failed")
+    assert failed["duration_ms"] is None
     assert task["recovery_events"][0]["status"] == "lease_expired"
     assert "secret/raw-text" not in json.dumps(task)
     assert "lease_token" not in json.dumps(task)

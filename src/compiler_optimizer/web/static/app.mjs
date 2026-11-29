@@ -1,6 +1,6 @@
 import {SubmissionFlow, STORAGE_KEY, UUID, TARGETS} from './submission.mjs';
 import {TaskPoller} from './polling.mjs';
-import {DownloadController, createResultRenderer, saveAttachment} from './results.mjs';
+import {DownloadController, createResultRenderer, saveAttachment, reasonText} from './results.mjs';
 import {PackageFlow, browserPackageStore} from './packages.mjs';
 
 const $ = id => document.getElementById(id);
@@ -25,6 +25,8 @@ let catalog = [], saved = null, busy = false, storageFailed = false, taskId = nu
 let packageRecord = null, uploaded = null, uploadBusy = false, uploadStorageFailed = false;
 let packageLoading = true;
 let lastTaskState = null, downloading = false;
+let stopping = false;
+let stopRetry = false;
 const updateResults = createResultRenderer($('result-details'));
 const downloads = new DownloadController({save: saveAttachment, onChange: state => {
   downloading = state === 'downloading';
@@ -42,8 +44,8 @@ function updateDownloads() {
   text('download-availability', !task ? 'Download availability unknown.' :
     !['completed', 'failed', 'rejected'].includes(task.state) ? 'Downloads pending until the task finishes.' :
     lastTaskState.stale ? 'Status is stale. Refresh it before downloading.' :
-    !task.downloads?.source && task.downloads?.bundle ? 'Selected source unavailable; verified diagnostics can be downloaded.' :
-    !task.downloads?.bundle ? 'No verified downloads available.' : 'The server verifies task-owned evidence; your browser also checks the attachment SHA-256.');
+    !task.downloads?.source && task.downloads?.bundle ? 'Result code is unavailable. Reports and logs are ready to download.' :
+    !task.downloads?.bundle ? 'No downloads are available for this task.' : 'Downloads are ready. File integrity is checked before saving.');
 }
 const flow = new SubmissionFlow({
   storage: {getItem: key => localStorage.getItem(key), setItem: (key, value) => localStorage.setItem(key, value),
@@ -58,8 +60,8 @@ const poller = new TaskPoller({visible: !document.hidden, onChange: showTask});
 const lifecycle = {
   queued: 'Queued — waiting for the optimizer.',
   running: 'Running — the optimizer is working on this task.',
-  completed: 'Completed — optimization finished. The original may have been retained.',
-  rejected: 'Rejected — the submitted baseline did not pass verification.',
+  completed: 'Completed — review the result below.',
+  rejected: 'Original code rejected — verification failed.',
   failed: 'Failed — the optimizer could not complete this task.',
 };
 const readErrors = {
@@ -77,11 +79,20 @@ function showTask(state) {
   lastTaskState = state;
   updateResults(state.task);
   updateDownloads();
-  text('task-status', state.task ? `${lifecycle[state.task.state]}${state.stale ? ' Last known status; this information is stale.' : ''}` : 'Task status unavailable.');
-  text('task-stage', state.task?.stage?.replaceAll('_', ' ') || 'Stage detail unavailable');
-  text('task-activity', state.task ? `${state.task.agent_activity?.length || 0} agent receipts · ${state.task.recovery_events?.length || 0} execution attempt records` : 'Waiting for recorded evidence');
+  $('stop-task').disabled = stopping || !state.task || !stopRetry && ['completed', 'failed', 'rejected'].includes(state.task.state);
+  const statusText = state.task?.reason === 'user_stopped' ? 'Cancelled — this task has been stopped.' :
+    state.task?.result?.outcome === 'baseline_retained' ? 'Completed — original code kept.' :
+    state.task?.result?.outcome === 'candidate_selected' ? 'Completed — an improved candidate was selected.' : lifecycle[state.task?.state];
+  text('task-status', state.task ? `${statusText}${state.stale ? ' Last known status; this information is stale.' : ''}` : 'Task status unavailable.');
+  $('task-status').setAttribute('data-state', state.task?.reason === 'user_stopped' ? 'cancelled' : state.task?.state || 'unknown');
+  const stages = {queued: 'Waiting to start', baseline: 'Verifying the original program',
+    optimizing: 'Generating and evaluating candidates', compiling: 'Compiling code',
+    collecting_candidates: 'Generating and evaluating candidates', completed: 'Finished',
+    failed: 'Stopped', retry_wait: 'Waiting to retry'};
+  text('task-stage', state.task?.reason === 'user_stopped' ? 'Cancelled' : stages[state.task?.stage] || 'Waiting for step information');
+  text('task-activity', state.task ? `${state.task.agent_activity?.length || 0} recorded agent steps · ${state.task.recovery_events?.length || 0} execution attempts` : 'Waiting for activity');
   text('task-reason', ['failed', 'rejected'].includes(state.task?.state) ?
-    state.task.reason.replaceAll('_', ' ') : state.task ? 'No terminal failure reported' : 'Unavailable until status is read');
+    reasonText(state.task.reason) : state.task ? 'No failure reported.' : 'Waiting for status.');
   const lastRead = state.lastReadAt === null ? 'No successful status read yet' : new Date(state.lastReadAt).toLocaleString();
   text('last-read', lastRead);
   const connections = {
@@ -120,13 +131,15 @@ function setPackage(record) {
   packageRecord = record;
   uploaded = record?.receipt ? {...record.receipt, ready: true, backend: 'unavailable',
     performance_qualified: false, description: 'Uploaded C17 package. The saved package is used for this run.'} : null;
-  text('package-status', record?.receipt ? `Package validated and saved: ${record.receipt.package_sha256}. Select Run to start optimization.` :
-    record ? `Saved ZIP awaiting upload receipt (${record.id}). Retry the saved upload; nothing is resent automatically.` : 'No uploaded package selected.');
+  text('package-status', record?.receipt ? 'Package validated. Select Run uploaded package to start.' :
+    record ? 'Upload acceptance has not been confirmed. Select Retry package upload to check it.' : 'No package uploaded.');
   preview();
 }
 
 function render() {
   const example = selected();
+  $('workspace').hidden = !!taskId;
+  $('notice').hidden = !!taskId;
   $('submission-form').setAttribute('aria-busy', String(busy));
   $('example').disabled = busy || uploadBusy || !!packageRecord || !!saved || !catalog.length || !!taskId;
   $('run').disabled = busy || uploadBusy || packageLoading || !!saved || storageFailed || !!taskId ||
@@ -135,7 +148,7 @@ function render() {
   const packageLocked = busy || uploadBusy || packageLoading || !!saved || !!taskId || uploadStorageFailed;
   $('package-file').disabled = packageLocked;
   $('upload-package').disabled = packageLocked || !$('package-file').files.length;
-  $('upload-package').textContent = uploadBusy ? 'Validating package…' : 'Validate and save package';
+  $('upload-package').textContent = uploadBusy ? 'Validating package…' : 'Validate package';
   $('retry-package').hidden = !packageRecord;
   $('retry-package').disabled = busy || uploadBusy || uploadStorageFailed ||
     !!saved && (!!saved.receipt || saved.body.package_reference !== packageRecord?.id) ||
@@ -151,8 +164,8 @@ function render() {
   $('saved-task-link').href = saved?.receipt ? `/tasks/${saved.receipt.task_id}` : '/';
   if (saved) {
     $('request-id').textContent = saved.body.request_id;
-    $('saved-detail').textContent = saved.receipt ? 'Receipt saved. Reopen the task at any time.' :
-      `A receipt has not been confirmed. Retry reuses ${saved.body.target} and package ${saved.body.package_sha256 || saved.body.example_sha256}. The task's saved snapshot remains authoritative.`;
+    $('saved-detail').textContent = saved.receipt ? 'You have a saved task. Open it to check the result, or choose New run.' :
+      'The submission was sent, but acceptance has not been confirmed. Retry submission to check it without creating a duplicate task.';
   }
 }
 
@@ -161,12 +174,12 @@ function preview() {
   text('source-title', uploaded ? 'Uploaded package preview' : 'Source preview');
   $('description').textContent = item?.description || 'No bundled examples are available.';
   $('target').textContent = item?.target ? `${item.target} · native CPU` : 'Unavailable';
-  $('backend').textContent = ({deterministic: 'Deterministic rules; no live model calls.',
-    replay: 'Recorded replies; no live inference.', model: 'Model-backed',
-    unavailable: 'Backend identity unavailable.'})[item?.backend] || 'Backend identity unavailable.';
-  $('qualification').textContent = item?.performance_qualified ? 'Qualified by backend evidence' : 'Not established; no speedup claim';
-  $('availability').textContent = item?.ready ? 'Native capability validated. Ready to submit.' :
-    item?.unavailable_reason || 'No available target. Ask the operator to validate capability, then reload examples.';
+  $('backend').textContent = ({deterministic: 'Built-in optimization rules',
+    replay: 'Previously recorded model replies', model: 'Model agents',
+    unavailable: 'Available after the agents finish'})[item?.backend] || 'Available after the agents finish';
+  $('qualification').textContent = item?.performance_qualified ? 'Verified performance evidence is available' : 'Measured during the run';
+  $('availability').textContent = saved ? 'Choose New run to start another optimization.' : item?.ready ? 'Ready to run on the available target.' :
+    item?.unavailable_reason || 'No execution target is ready. Check the coordinator, then reload examples.';
   $('sources').replaceChildren();
   if (!item?.sources?.length) {
     const empty = document.createElement('p'); empty.className = 'muted';
@@ -197,7 +210,7 @@ async function loadCatalog() {
       $('example').append(option);
     }
     if (!catalog.length) $('example').append(new Option('No examples available', ''));
-    if (!storageFailed && !saved && !taskId) notice(catalog.length ? 'Preview the example and check capability before running.' : 'No bundled examples are available. Reload examples to try again.');
+    if (!storageFailed && !saved && !taskId) notice(catalog.length ? 'Choose an example or upload a package, then start a run.' : 'No bundled examples are available. Reload examples to try again.');
   } catch (error) {
     catalog = [];
     $('example').replaceChildren(new Option('Examples unavailable', ''));
@@ -209,6 +222,8 @@ async function loadCatalog() {
 
 function openTask(id, navigate = false) {
   downloads.cancel(); lastTaskState = null;
+  text('stop-status', ''); $('stop-task').disabled = true;
+  stopRetry = false;
   updateResults(null);
   taskId = id;
   if (navigate) history.pushState({}, '', `/tasks/${id}`);
@@ -266,6 +281,38 @@ $('use-example').addEventListener('click', async () => {
   catch { text('package-status', errors.upload_storage_unavailable); }
 });
 $('refresh-task').addEventListener('click', () => { void poller.retry(); });
+$('stop-task').addEventListener('click', async () => {
+  if (!taskId || stopping) return;
+  const stoppingTask = taskId;
+  stopping = true; $('stop-task').disabled = true;
+  text('stop-status', 'Stopping task…');
+  try {
+    const response = await fetch(`/api/v1/tasks/${encodeURIComponent(stoppingTask)}/stop`, {method: 'POST'});
+    if (!response.ok) {
+      let code;
+      try { code = (await response.json())?.error?.code; } catch {}
+      const error = new Error('Cancel request failed');
+      error.restart = code === 'incompatible_backend' ? 'coordinator' :
+        [400, 404, 405].includes(response.status) ? 'web service' : null;
+      throw error;
+    }
+    if (taskId === stoppingTask) {
+      stopRetry = false;
+      text('stop-status', 'Stop acknowledged. Active sandbox cleanup may take a moment.');
+      await poller.retry();
+    }
+  } catch (error) {
+    if (taskId === stoppingTask) {
+      stopRetry = true;
+      text('stop-status', error.restart ?
+        `Cancel is unavailable in the running ${error.restart}. Restart the coordinator and web service with the updated code, refresh this page, then retry Cancel task.` :
+        'Cancel could not be confirmed. Retry cancel; this does not start a new task.');
+    }
+  } finally {
+    stopping = false;
+    $('stop-task').disabled = !lastTaskState?.task || !stopRetry && ['completed', 'failed', 'rejected'].includes(lastTaskState.task.state);
+  }
+});
 for (const kind of ['source', 'bundle']) $('download-' + kind).addEventListener('click', () => {
   if (taskId && !lastTaskState?.stale && lastTaskState?.task?.downloads?.[kind]) void downloads.download(taskId, kind);
 });
@@ -301,7 +348,7 @@ document.addEventListener('visibilitychange', () => { void poller.setVisible(!do
 addEventListener('pagehide', () => { poller.stop(); downloads.cancel(); });
 addEventListener('pageshow', event => { if (event.persisted && taskId) void poller.start(taskId); });
 readSaved();
-if (saved && !storageFailed) notice(saved.receipt ? 'A previous receipt is saved. Open its task link or choose New run.' : 'A saved request needs receipt reconciliation. Retry the same submission; nothing is resent automatically.');
+if (saved && !storageFailed) notice(saved.receipt ? 'A previous task is saved. Open saved task to view it, or choose New run to enable a new submission.' : 'Submission acceptance has not been confirmed. Retry submission to check it without creating a duplicate task.');
 route();
 void loadCatalog();
 void packageFlow.read().then(setPackage).catch(() => {

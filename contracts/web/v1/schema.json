@@ -3,27 +3,64 @@
   "title": "Browser API v1 messages",
   "$defs": {
     "package_submission": {
-      "type": "object", "additionalProperties": false,
+      "type": "object",
+      "additionalProperties": false,
       "properties": {
-        "schema_version": {"const": 1},
-        "request_id": {"$ref": "#/$defs/submission/properties/request_id"},
-        "package_reference": {"$ref": "#/$defs/submission/properties/request_id"},
-        "package_sha256": {"$ref": "#/$defs/submission/properties/example_sha256"},
-        "target": {"$ref": "#/$defs/submission/properties/target"}
+        "schema_version": {
+          "const": 1
+        },
+        "request_id": {
+          "$ref": "#/$defs/submission/properties/request_id"
+        },
+        "package_reference": {
+          "$ref": "#/$defs/submission/properties/request_id"
+        },
+        "package_sha256": {
+          "$ref": "#/$defs/submission/properties/example_sha256"
+        },
+        "target": {
+          "$ref": "#/$defs/submission/properties/target"
+        }
       },
-      "required": ["schema_version", "request_id", "package_reference", "package_sha256", "target"]
+      "required": [
+        "schema_version",
+        "request_id",
+        "package_reference",
+        "package_sha256",
+        "target"
+      ]
     },
     "package_receipt": {
-      "type": "object", "additionalProperties": false,
+      "type": "object",
+      "additionalProperties": false,
       "properties": {
-        "schema_version": {"const": 1},
-        "package_reference": {"$ref": "#/$defs/submission/properties/request_id"},
-        "package_sha256": {"$ref": "#/$defs/submission/properties/example_sha256"},
-        "target": {"$ref": "#/$defs/submission/properties/target"},
-        "language": {"const": "c17"},
-        "sources": {"$ref": "#/$defs/example/properties/sources"}
+        "schema_version": {
+          "const": 1
+        },
+        "package_reference": {
+          "$ref": "#/$defs/submission/properties/request_id"
+        },
+        "package_sha256": {
+          "$ref": "#/$defs/submission/properties/example_sha256"
+        },
+        "target": {
+          "$ref": "#/$defs/submission/properties/target"
+        },
+        "language": {
+          "const": "c17"
+        },
+        "sources": {
+          "$ref": "#/$defs/example/properties/sources"
+        }
       },
-      "required": ["schema_version", "package_reference", "package_sha256", "target", "language", "sources"]
+      "required": [
+        "schema_version",
+        "package_reference",
+        "package_sha256",
+        "target",
+        "language",
+        "sources"
+      ]
     },
     "submission": {
       "type": "object",
@@ -203,33 +240,107 @@
       ]
     },
     "source_preview": {
-      "type": ["array", "null"],
+      "type": [
+        "array",
+        "null"
+      ],
       "maxItems": 100,
       "items": {
-        "type": "object", "additionalProperties": false,
-        "properties": {"name": {"type": "string"}, "text": {"type": "string"}},
-        "required": ["name", "text"]
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "text"
+        ]
       }
     },
     "measurement": {
-      "type": "object", "additionalProperties": false,
+      "type": "object",
+      "additionalProperties": false,
       "properties": {
-        "workload": {"type": "string", "minLength": 1},
-        "target": {"enum": ["linux-aarch64", "linux-x86_64", null]},
-        "execution_mode": {"enum": ["native", "emulated", "unavailable"]},
-        "runtime": {"anyOf": [{"$ref": "#/$defs/metric"}, {"type": "null"}]},
-        "peak_memory": {"anyOf": [{"$ref": "#/$defs/metric"}, {"type": "null"}]},
-        "performance_qualified": {"type": ["boolean", "null"]},
-        "context": {"$ref": "#/$defs/result/properties/context"}
+        "workload": {
+          "type": "string",
+          "minLength": 1
+        },
+        "target": {
+          "enum": [
+            "linux-aarch64",
+            "linux-x86_64",
+            null
+          ]
+        },
+        "execution_mode": {
+          "enum": [
+            "native",
+            "emulated",
+            "unavailable"
+          ]
+        },
+        "runtime": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/metric"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "peak_memory": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/metric"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "performance_qualified": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "context": {
+          "$ref": "#/$defs/result/properties/context"
+        }
       },
-      "required": ["workload", "target", "execution_mode", "runtime", "peak_memory", "performance_qualified", "context"]
+      "required": [
+        "workload",
+        "target",
+        "execution_mode",
+        "runtime",
+        "peak_memory",
+        "performance_qualified",
+        "context"
+      ]
     },
     "candidate": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "role": {"enum": ["performance", "memory", "architecture"]},
-        "measurements": {"type": "array", "items": {"$ref": "#/$defs/measurement"}},
+        "role": {
+          "enum": [
+            "performance",
+            "memory",
+            "architecture"
+          ]
+        },
+        "measurements": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/measurement"
+          }
+        },
         "proposal_id": {
           "type": "string",
           "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
@@ -267,11 +378,33 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "max_tries": {"type": "integer", "minimum": 1, "maximum": 6},
-            "tries_used": {"type": "integer", "minimum": 0, "maximum": 6},
-            "stop_reason": {"enum": ["improvement_found", "max_tries_reached", "time_budget_exhausted", "call_budget_exhausted", "baseline_invalidated", "no_actionable_progress", "heldout_evaluation_failed"]}
+            "max_tries": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 6
+            },
+            "tries_used": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 6
+            },
+            "stop_reason": {
+              "enum": [
+                "improvement_found",
+                "max_tries_reached",
+                "time_budget_exhausted",
+                "call_budget_exhausted",
+                "baseline_invalidated",
+                "no_actionable_progress",
+                "heldout_evaluation_failed"
+              ]
+            }
           },
-          "required": ["max_tries", "tries_used", "stop_reason"]
+          "required": [
+            "max_tries",
+            "tries_used",
+            "stop_reason"
+          ]
         },
         "outcome": {
           "enum": [
@@ -456,6 +589,30 @@
               "type": "null"
             }
           ]
+        },
+        "started_at_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 8640000000000000
+        },
+        "finished_at_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 8640000000000000
+        },
+        "duration_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 8640000000000000
         }
       },
       "required": [
@@ -463,7 +620,10 @@
         "operation_id",
         "status",
         "backend_identity",
-        "error"
+        "error",
+        "started_at_ms",
+        "finished_at_ms",
+        "duration_ms"
       ]
     },
     "recovery_event": {
@@ -555,12 +715,31 @@
                 "type": "object",
                 "additionalProperties": false,
                 "properties": {
-                  "proposal_id": {"$ref": "#/$defs/task/properties/task_id"},
-                  "role": {"enum": ["performance", "memory", "architecture", null]},
-                  "state": {"type": "string", "minLength": 1},
-                  "files": {"$ref": "#/$defs/source_preview"}
+                  "proposal_id": {
+                    "$ref": "#/$defs/task/properties/task_id"
+                  },
+                  "role": {
+                    "enum": [
+                      "performance",
+                      "memory",
+                      "architecture",
+                      null
+                    ]
+                  },
+                  "state": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "files": {
+                    "$ref": "#/$defs/source_preview"
+                  }
                 },
-                "required": ["proposal_id", "role", "state", "files"]
+                "required": [
+                  "proposal_id",
+                  "role",
+                  "state",
+                  "files"
+                ]
               }
             }
           },
@@ -950,8 +1129,12 @@
     }
   },
   "oneOf": [
-    {"$ref": "#/$defs/package_submission"},
-    {"$ref": "#/$defs/package_receipt"},
+    {
+      "$ref": "#/$defs/package_submission"
+    },
+    {
+      "$ref": "#/$defs/package_receipt"
+    },
     {
       "$ref": "#/$defs/submission"
     },

@@ -241,6 +241,19 @@ def create_app(adapter=None):
         receipt = await run_in_threadpool(adapter.upload_package, upload_id, digest, bytes(data))
         return JSONResponse(receipt, status_code=201)
 
+    @app.post("/api/v1/tasks/{task_id}/stop")
+    async def stop_task(task_id: str, request: Request):
+        origin = request.headers.get("origin")
+        if (
+            (origin is not None and origin != str(request.base_url).rstrip("/"))
+            or request.headers.get("sec-fetch-site") == "cross-site"
+            or request.query_params
+            or request.headers.get("content-length", "0") != "0"
+            or request.headers.get("transfer-encoding")
+        ):
+            raise APIError(400, "invalid_request")
+        return await run_in_threadpool(adapter.stop_task, task_id)
+
     @app.get("/api/v1/tasks/{task_id}")
     def task(task_id: str, request: Request):
         if request.query_params:

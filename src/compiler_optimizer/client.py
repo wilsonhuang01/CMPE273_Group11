@@ -147,6 +147,16 @@ class OptimizerClient:
         )
         return receipt
 
+    def stop(self, task_id):
+        validate_task_id(task_id)
+        result = self.coordinator.StopOptimization(
+            pb.OptimizationQuery(task_id=task_id),
+            timeout=self.status_timeout,
+            metadata=self.metadata,
+        )
+        require(result.task_id == task_id, "stop response belongs to another task")
+        return result
+
     def status(self, task_id):
         validate_task_id(task_id)
         result = self.coordinator.GetOptimizationResult(

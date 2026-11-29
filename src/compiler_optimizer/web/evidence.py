@@ -81,8 +81,17 @@ class Evidence:
                         and re.fullmatch(r"[a-zA-Z0-9_.:/-]{1,300}", identity),
                         "invalid backend identity",
                     )
+                timing = {}
+                for key in ("started_at_ms", "finished_at_ms", "duration_ms"):
+                    value = receipt.get(key)
+                    require(
+                        value is None or type(value) is int and 0 <= value <= 8640000000000000,
+                        "invalid agent timing",
+                    )
+                    timing[key] = value
                 agents.append(
                     {
+                        **timing,
                         "role": role,
                         "operation_id": operation,
                         "status": status,

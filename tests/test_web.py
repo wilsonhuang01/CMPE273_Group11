@@ -239,3 +239,64 @@ def test_api_through_real_rpc(setup, monkeypatch):
             assert reply.content.startswith(b"PK")
         assert http.post("/api/v1/tasks", json=body).json() == receipt.json()
         assert len(repo.list_tasks()) == 1
+
+
+def test_force_stop_endpoint_is_same_origin_and_idempotent(setup):
+    adapter, rpc = setup
+    task = str(uuid4())
+    rpc.stop.return_value = pb.OptimizationResult(task_id=task, status="failed")
+    http = TestClient(create_app(adapter))
+    url = f"/api/v1/tasks/{task}/stop"
+    for _ in range(2):
+        response = http.post(url)
+        assert response.status_code == 200
+        assert response.json() == {"task_id": task, "status": "failed"}
+    assert rpc.stop.call_count == 2
+    rpc.submit.assert_not_called()
+    assert http.post(url, headers={"Origin": "https://other.example"}).status_code == 400
+    assert http.post(url, headers={"Sec-Fetch-Site": "cross-site"}).status_code == 400
+    assert http.post(url + "?force=true").status_code == 400
+    assert http.post(url, json={}).status_code == 400
+    assert http.post("/api/v1/tasks/invalid/stop").status_code == 400
+    assert rpc.stop.call_count == 2
+
+
+def test_force_stop_through_real_rpc_and_terminal_snapshot(setup, monkeypatch):
+    adapter, _ = setup
+    with running_service(adapter.settings.ledger.parent / "stop-rpc") as (repo, _, _, _, _, port):
+        monkeypatch.setenv("WEB_TEST_TOKEN", TOKEN)
+        settings = replace(
+            adapter.settings, endpoint=f"127.0.0.1:{port}", token_env="WEB_TEST_TOKEN"
+        )
+        record = json.loads(settings.capability.read_text())
+        record["configuration"]["coordinator_endpoint"] = settings.endpoint
+        record["native_capability"]["target"] = "linux-x86_64"
+        settings.capability.write_text(json.dumps(record))
+        adapter = Adapter(settings)
+        http = TestClient(create_app(adapter))
+        body = submission(adapter)
+        body["target"] = "linux-x86_64"
+        receipt = http.post("/api/v1/tasks", json=body)
+        assert receipt.status_code == 202
+        task_url = receipt.json()["status_url"]
+        assert http.post(task_url + "/stop").status_code == 200
+        response = http.get(task_url)
+        assert response.status_code == 200, response.text
+        validate("task", response.json())
+        assert response.json()["state"] == "failed"
+        assert response.json()["reason"] == "user_stopped"
+        assert repo.pending_executions() == []
+
+
+def test_cancel_reports_missing_backend_rpc_as_incompatible(setup):
+    adapter, rpc = setup
+
+    class MissingRPC(grpc.RpcError):
+        def code(self):
+            return grpc.StatusCode.UNIMPLEMENTED
+
+    rpc.stop.side_effect = MissingRPC()
+    response = TestClient(create_app(adapter)).post(f"/api/v1/tasks/{uuid4()}/stop")
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "incompatible_backend"
+    assert response.json()["error"]["retryable"] is False

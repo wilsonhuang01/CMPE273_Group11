@@ -94,6 +94,7 @@ function documentDouble() {
     append(child) { this.children.push(child); }
     replaceChildren(...children) { this.children = children; }
     setAttribute(name, value) { this[name] = value; }
+    addEventListener(name, handler) { (this.events ||= new Map()).set(name, handler); }
     set innerHTML(_) { throw new Error('HTML interpolation is forbidden'); }
   }
   const root = new Element('root');
@@ -127,8 +128,8 @@ test('source, reason and candidate evidence render as text with unavailable metr
           execution_mode: 'native', runtime: null, peak_memory: null}]}]}});
   const output = text();
   assert.ok(output.includes('Original retained'));
-  assert.ok(output.includes('not a speedup claim'));
-  assert.ok(output.includes('Not qualified'));
+  assert.ok(output.includes('Your original code is the result of this run.'));
+  assert.ok(output.includes('No reliable improvement demonstrated'));
   assert.ok(output.includes('uncertainty: Unavailable'));
   assert.ok(output.includes('Selected source matches the original.'));
   assert.ok(output.includes(code));
@@ -149,12 +150,17 @@ test('active tasks show backend receipts and recovery attempts safely', () => {
   const {root, text} = documentDouble();
   renderResults(root, {state: 'running', backend: 'model', backend_identity: 'model-v1:bedrock:test',
     agent_activity: [{role: 'performance', status: 'completed', operation_id: ID,
+      started_at_ms: 1000, finished_at_ms: 2250, duration_ms: 1250,
       backend_identity: 'model-v1:bedrock:test'}, {role: 'memory', status: 'failed',
       operation_id: ID, error: 'FAILED_PRECONDITION', backend_identity: null}],
     recovery_events: [{proposal_id: ID, attempt: 2, status: 'lease_expired',
       worker_id: null, started_at_ms: 1000, finished_at_ms: null}]});
   assert.match(text(), /model-v1:bedrock:test/);
   assert.match(text(), /memory: failed/);
+  assert.ok(text().includes(`Started: ${new Date(1000).toLocaleString()}`));
+  assert.ok(text().includes(`Finished: ${new Date(2250).toLocaleString()}`));
+  assert.match(text(), /Time taken: 1.25 s/);
+  assert.match(text(), /Time taken: Unavailable/);
   assert.match(text(), /Attempt 2: lease expired/);
   assert.match(text(), /Worker: Unavailable/);
   assert.match(text(), /Results and downloads become available/);
@@ -169,7 +175,7 @@ test('source section includes rejected generated code as text and missing genera
   ]}});
   assert.match(text(), /Original and selected source/);
   assert.match(text(), /Generated candidate code/);
-  assert.match(text(), /performance · excluded/);
+  assert.match(text(), /Performance proposal · Not eligible for selection/);
   assert.match(text(), /<script>generated\(\)<\/script>/);
   assert.match(text(), /Generated source preview unavailable/);
 });
@@ -178,14 +184,54 @@ test('candidate loop summary shows the used budget and stop reason', () => {
   const {root, text} = documentDouble();
   renderResults(root, {state: 'completed', result: {candidate_loop: {
     max_tries: 4, tries_used: 2, stop_reason: 'improvement_found'}, candidates: []}});
-  assert.match(text(), /Candidate search: 2 of 4 tries used · improvement found/);
+  assert.match(text(), /Candidates attempted: 2 of 4. A candidate met the improvement requirements./);
 });
 
-test('source disclosure starts expanded and explains a failed generation without inventing code', () => {
+test('source disclosure starts collapsed and explains a failed generation without inventing code', () => {
   const {root, text} = documentDouble();
   renderResults(root, {state: 'completed', result: {candidates: [
     {proposal_id: ID, state: 'excluded', reasons: ['generation_failed']}],
   }, sources: {generated: [{proposal_id: ID, role: 'memory', state: 'excluded', files: null}]}});
-  assert.equal(root.children.find(element => element.tag === 'details').open, true);
+  assert.ok(!root.children.find(element => element.className === 'source-details').open);
   assert.match(text(), /No candidate code was produced: generation failed/);
+});
+
+test('agent activity filters receipts and preserves disclosure and filter across updates', () => {
+  const {root, text} = documentDouble();
+  const update = createResultRenderer(root);
+  const task = {task_id: ID, state: 'running', agent_activity: [
+    {role: 'performance', status: 'completed', operation_id: 'performance-step', duration_ms: 1234},
+    {role: 'memory', status: 'failed', operation_id: 'memory-step'},
+  ]};
+  const view = () => {
+    const diagnostics = root.children.find(node => node.className === 'run-diagnostics');
+    const details = diagnostics.children.find(node => node.className === 'agent-activity');
+    return {details, filter: details.children.find(node => node.tag === 'select')};
+  };
+  update(task);
+  let {details, filter} = view();
+  assert.equal(details.open, true);
+  assert.equal(filter.value, 'all');
+  assert.equal(filter.children.length, 7);
+  assert.match(text(), /performance-step/);
+  assert.match(text(), /memory-step/);
+  filter.value = 'performance'; filter.events.get('change')();
+  assert.match(text(), /performance-step/);
+  assert.match(text(), /Time taken: 1.234 s/);
+  assert.doesNotMatch(text(), /memory-step/);
+  details.open = false;
+  update({...task, agent_activity: [...task.agent_activity,
+    {role: 'performance', status: 'completed', operation_id: 'next-performance-step'}]});
+  ({details, filter} = view());
+  assert.equal(details.open, false);
+  assert.equal(filter.value, 'performance');
+  assert.match(text(), /next-performance-step/);
+  assert.doesNotMatch(text(), /memory-step/);
+  filter.value = 'critic'; filter.events.get('change')();
+  assert.match(text(), /No recorded activity for this agent yet/);
+  filter.value = 'all'; filter.events.get('change')();
+  assert.match(text(), /memory-step/);
+  update({...task, task_id: 'another-task'});
+  assert.equal(view().details.open, true);
+  assert.equal(view().filter.value, 'all');
 });

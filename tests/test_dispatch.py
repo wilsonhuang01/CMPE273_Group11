@@ -522,3 +522,58 @@ def test_automatic_candidate_loop_freezes_try_limit_and_stops_after_improvement(
     with repo._transaction(write=False) as db:
         final = json.loads(repo.artifacts.get(repo._ref(db, final_key)))
     assert final["reason"] == "search_verification_only" and not final["cases"]
+
+
+def test_force_stop_revokes_claim_and_cannot_be_requeued(submitted):
+    repo, runner, request = submitted
+    enqueue(repo, request)
+    task = request.meta.task_id
+    claim = repo.claim_execution("owner", backend="local", lease_ms=60_000)
+    service = CoordinatorService(repo)
+    result = service.StopOptimization(pb.OptimizationQuery(task_id=task), Mock())
+    assert result.status == "failed"
+    assert json.loads(result.report_json)["reason"] == "user_stopped"
+    assert repo.get_execution(task)["finished"] == 1
+    assert not repo.renew_execution_claim(claim, 60_000)
+    authority = DISPATCH_CLAIM.set(claim)
+    try:
+        with pytest.raises(ClaimLost):
+            repo.checkpoint_execution(task, "optimizing")
+    finally:
+        DISPATCH_CLAIM.reset(authority)
+    assert service.StopOptimization(pb.OptimizationQuery(task_id=task), Mock()) == result
+    assert not dispatcher(repo, runner).run_once()
+
+
+def test_force_stop_preserves_completed_task(submitted):
+    repo, runner, request = submitted
+    enqueue(repo, request)
+    assert dispatcher(repo, runner).run_once()
+    service = CoordinatorService(repo)
+    query = pb.OptimizationQuery(task_id=request.meta.task_id)
+    before = service.GetOptimizationResult(query, Mock())
+    assert service.StopOptimization(query, Mock()) == before
+
+
+def test_force_stop_signals_active_work_and_cleans_sandboxes(submitted, monkeypatch):
+    repo, runner, request = submitted
+    enqueue(repo, request)
+    worker = dispatcher(repo, runner)
+    entered, stopped = threading.Event(), threading.Event()
+    cleanup = Mock()
+    monkeypatch.setattr(worker, "_cleanup", cleanup)
+
+    def active(task_id, stop):
+        entered.set()
+        assert stop.wait(3)
+        stopped.set()
+
+    monkeypatch.setattr(worker, "_execute", active)
+    with ThreadPoolExecutor() as pool:
+        run = pool.submit(worker.run_once)
+        assert entered.wait(3)
+        repo.force_stop_execution(request.meta.task_id)
+        assert stopped.wait(3)
+        assert run.result(timeout=3)
+    cleanup.assert_called_with(request.meta.task_id)
+    assert repo.get_execution(request.meta.task_id)["error_code"] == "user_stopped"

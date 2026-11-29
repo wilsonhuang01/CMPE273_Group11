@@ -339,6 +339,22 @@ The local capability record was used; AWS and full W11 acceptance remain separat
 
 ### Backend provenance, agent activity and recovery
 
+The browser separates setup from task results. A task link shows the run overview
+and outcome, while New run returns to the example/upload workflow. Connection
+details, source comparisons and backend identifiers are expandable. Agent activity
+has an All agents / per-agent filter that survives polling updates. The UI calls
+recovery records **Execution attempts**, explaining that numbering restarts per
+proposal and includes successful first executions. Cancelled tasks explicitly say
+**Task cancelled**. Selection reasons use plain-language descriptions.
+
+The task panel offers **Cancel task** for active tasks. Its same-origin,
+bodyless `POST /api/v1/tasks/{task_id}/stop` calls the authenticated coordinator
+StopOptimization RPC. Stopping is idempotent: it marks active work failed with
+reason `user_stopped`, revokes its dispatch claim, prevents further result commits
+and requests sandbox removal. Completed tasks are preserved. Active agent RPCs
+are cancelled; a provider call already accepted by Bedrock may still finish remotely.
+Restart the coordinator and web service after installing this change.
+
 Task responses now include `agent_activity` and `recovery_events`. The website
 reads task-owned, hash-verified agent RPC receipts and candidate evaluation
 records through the existing artifact transfer API. Active runs fetch only these
@@ -352,6 +368,9 @@ not a guarantee that that operation made an inference request (some reviews can
 reject before inference). Replay identities remain labeled replay.
 
 Agent activity lists committed operation outcomes, not calls currently in flight.
+Each receipt includes its recorded start and finish timestamps and elapsed RPC
+time, including artifact transfer and validation. The browser shows local times
+and duration in seconds. Older receipts without timing show Unavailable.
 Recovery events summarize recorded execution attempts, including ordinary
 completion, retries and failures, with worker and available start/finish times.
 These appear when candidate evaluation evidence is published; they are not a

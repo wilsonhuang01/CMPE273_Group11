@@ -250,6 +250,7 @@ service CoordinatorService {
   rpc SubmitSubmission(Submission) returns (Receipt);
   rpc SubmitProposal(Proposal) returns (Receipt);
   rpc GetOptimizationResult(OptimizationQuery) returns (OptimizationResult);
+  rpc StopOptimization(OptimizationQuery) returns (OptimizationResult);
 }
 
 // Inputs and outputs use the agent's own task-scoped content store. No shared database.

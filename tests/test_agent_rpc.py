@@ -155,6 +155,9 @@ def test_full_pipeline_uses_independent_generation_review_and_planner_processes(
         with repo._transaction(write=False) as db:
             receipt = json.loads(repo.artifacts.get(repo._ref(db, call["receipt_key"])))
         identities.add(receipt["provenance"]["service_id"])
+        assert receipt["started_at_ms"] > 0
+        assert receipt["finished_at_ms"] >= receipt["started_at_ms"]
+        assert receipt["duration_ms"] >= 0
     assert len(identities) == 4
     for spec in ROLES.values():
         assert (root / spec.name / "agent.sqlite3").exists()
@@ -491,3 +494,39 @@ def test_submission_dispatcher_uses_frozen_rpc_mode_and_preserves_acceptance(
         assert [c["status"] for c in calls] == ["failed"]
         assert not repo.list_benchmarks(task)
         assert repo.selection_report(task)[1]["status"] == "retained_baseline"
+
+
+def test_force_stop_cancels_inflight_generation_without_waiting_for_backend(
+    tmp_path, agents, local_agent, monkeypatch
+):
+    from compiler_optimizer.agents.performance import ExamplePerformanceBackend
+
+    entered, release, stopped = threading.Event(), threading.Event(), threading.Event()
+
+    class Slow:
+        def generate(self, request, sources):
+            entered.set()
+            assert release.wait(5)
+            return ExamplePerformanceBackend().generate(request, sources)
+
+    endpoint, _ = local_agent(pb.PERFORMANCE, Slow())
+    _, settings, endpoints = agents
+    settings = replace(settings, agent_endpoints=json.dumps({**endpoints, "performance": endpoint}))
+    repo, _, task, coordinator, _ = pipeline(tmp_path / "coordinator", settings)
+    monkeypatch.setattr(
+        repo,
+        "get_execution",
+        lambda _: {"error_code": "user_stopped"} if stopped.is_set() else None,
+    )
+    try:
+        with ThreadPoolExecutor() as pool:
+            run = pool.submit(coordinator.run, task)
+            assert entered.wait(3)
+            stopped.set()
+            with pytest.raises(AgentUnavailable, match="stopped by user"):
+                run.result(timeout=2)
+            assert not release.is_set()
+    finally:
+        release.set()
+    assert not repo.list_proposals(task)
+    assert not repo.list_benchmarks(task)

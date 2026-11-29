@@ -341,6 +341,17 @@ class Adapter:
             db.commit()
         return receipt
 
+    def stop_task(self, task_id):
+        identifier(task_id)
+        with self.client(10) as client:
+            try:
+                result = client.stop(task_id)
+            except grpc.RpcError as error:
+                if error.code() == grpc.StatusCode.UNIMPLEMENTED:
+                    raise APIError(503, "incompatible_backend") from None
+                raise
+        return {"task_id": task_id, "status": result.status}
+
     def get_task(self, task_id):
         identifier(task_id)
         with self.database() as db:

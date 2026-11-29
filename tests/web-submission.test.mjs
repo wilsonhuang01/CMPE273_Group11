@@ -130,7 +130,7 @@ test('receipt storage failure still preserves the pre-upload request for recover
 
 // Execute the actual browser entry point against a minimal document/storage double.
 // This checks startup side effects rather than just testing a routing helper.
-async function startup(pathname) {
+async function startup(pathname, action, cancelResponse) {
   const id = '253f5b32-932f-4f15-af7c-30eaa5d014b4';
   const record = {body: {schema_version: 1, request_id: id, example_id: 'sum-array',
     example_sha256: 'a'.repeat(64), target: 'linux-aarch64'}, receipt: {
@@ -145,7 +145,7 @@ async function startup(pathname) {
     append(...children) { this.children.push(...children); }
     replaceChildren(...children) { this.children = children; }
     setAttribute(name, value) { this[name] = value; }
-    addEventListener() {}
+    addEventListener(name, handler) { (this.events ||= new Map()).set(name, handler); }
     focus() {}
   }
   doc = {hidden: false, createElement: tag => new Element(tag), addEventListener() {},
@@ -169,10 +169,11 @@ async function startup(pathname) {
     }},
     fetch: async (url, options = {}) => {
       requests.push({url, ...options});
+      if (url.endsWith('/stop') && cancelResponse) return cancelResponse;
       if (url === '/api/v1/examples') return {ok: false, status: 503,
         json: async () => ({schema_version: 1, error: {code: 'backend_unavailable'}})};
       return {ok: true, status: 200, json: async () => ({schema_version: 1, task_id: id,
-        state: 'completed', stage: 'completed', result: null, backend: 'unavailable',
+        state: action && !requests.some(r => r.method === 'POST') ? 'running' : 'completed', stage: 'completed', result: null, backend: 'unavailable',
         downloads: {source: false, bundle: false}})};
     },
   };
@@ -181,6 +182,7 @@ async function startup(pathname) {
     for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, {configurable: true, writable: true, value});
     await import(new URL(`../src/compiler_optimizer/web/static/app.mjs?startup=${randomUUID()}`, import.meta.url));
     await new Promise(resolve => setImmediate(resolve));
+    if (action) await action({id, nodes, requests, navigations});
     return {id, nodes, requests, navigations};
   } finally {
     events.get('pagehide')?.();
@@ -196,6 +198,7 @@ test('workspace with a saved receipt does not navigate to or poll its task when 
   assert.deepEqual(navigations, []);
   assert.deepEqual(requests.map(request => request.url), ['/api/v1/examples']);
   assert.equal(nodes.get('task').hidden, true);
+  assert.equal(nodes.get('workspace').hidden, false);
   assert.equal(nodes.get('saved-task-link').hidden, false);
   assert.equal(nodes.get('saved-task-link').href, `/tasks/${id}`);
   assert.ok(nodes.get('notice').textContent.includes('optimizer service or durable request storage'));
@@ -208,4 +211,30 @@ test('an explicit saved-task permalink still reads its task without resubmission
   assert.ok(requests.some(request => request.url === `/api/v1/tasks/${id}`));
   assert.ok(requests.every(request => (request.method || 'GET') === 'GET'));
   assert.equal(nodes.get('task').hidden, false);
+  assert.equal(nodes.get('workspace').hidden, true);
+});
+
+test('cancel sends one task-specific POST and refreshes status without resubmitting', async () => {
+  const id = '253f5b32-932f-4f15-af7c-30eaa5d014b4';
+  await startup(`/tasks/${id}`, async ({nodes, requests}) => {
+    const button = nodes.get('stop-task');
+    assert.equal(button.disabled, false);
+    const stopped = button.events.get('click')();
+    await button.events.get('click')();
+    await stopped;
+    const writes = requests.filter(r => r.method === 'POST');
+    assert.deepEqual(writes.map(r => r.url), [`/api/v1/tasks/${id}/stop`]);
+    assert.equal(button.disabled, true);
+    assert.match(nodes.get('stop-status').textContent, /Stop acknowledged/);
+  });
+});
+
+test('cancel reports an older backend instead of suggesting an immediate retry', async () => {
+  const id = '253f5b32-932f-4f15-af7c-30eaa5d014b4';
+  await startup(`/tasks/${id}`, async ({nodes}) => {
+    await nodes.get('stop-task').events.get('click')();
+    assert.match(nodes.get('stop-status').textContent, /running coordinator/);
+    assert.match(nodes.get('stop-status').textContent, /Restart the coordinator and web service/);
+    assert.equal(nodes.get('stop-task').disabled, false);
+  }, {ok: false, status: 503, json: async () => ({error: {code: 'incompatible_backend'}})});
 });

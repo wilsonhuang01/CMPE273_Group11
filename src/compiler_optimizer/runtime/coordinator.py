@@ -72,6 +72,26 @@ class CoordinatorService(rpc.CoordinatorServiceServicer):
     def SubmitProposal(self, request, context):
         return self._accept(request, context, self.repository.save_proposal)
 
+    def StopOptimization(self, request, context):
+        # Reuse the status boundary's UUID and not-found validation before mutation.
+        self.GetOptimizationResult(request, context)
+        try:
+            self.repository.force_stop_execution(request.task_id)
+            execution = self.repository.get_execution(request.task_id)
+            if execution and execution["error_code"] == "user_stopped":
+                from compiler_optimizer.runtime.dispatch import cleanup_task
+
+                cleanup_task(
+                    self.repository,
+                    request.task_id,
+                    remote=execution["configuration"].get("execution_backend") == "remote",
+                )
+        except (sqlite3.Error, OSError):
+            context.abort(grpc.StatusCode.UNAVAILABLE, "durable storage is unavailable")
+        except RuntimeError:
+            context.abort(grpc.StatusCode.UNAVAILABLE, "task stopped; sandbox cleanup unconfirmed")
+        return self.GetOptimizationResult(request, context)
+
     def GetOptimizationResult(self, request, context):
         try:
             parsed = UUID(request.task_id)
@@ -90,6 +110,8 @@ class CoordinatorService(rpc.CoordinatorServiceServicer):
             compile_report = self.repository.cuda_task_report(request.task_id)
             if compile_report is not None:
                 cached = compile_report
+            if execution is not None and execution["error_code"] == "user_stopped":
+                cached = None
             result = pb.OptimizationResult(
                 task_id=request.task_id,
                 status=task["status"],
@@ -124,6 +146,8 @@ class CoordinatorService(rpc.CoordinatorServiceServicer):
                         key: execution[key]
                         for key in ("attempts", "available_at_ms", "error_code", "finished")
                     }
+                    if execution["error_code"] == "user_stopped":
+                        summary["reason"] = "user_stopped"
                 if pipeline is not None:
                     summary["proposal_id"] = pipeline["proposal_id"]
                 else:

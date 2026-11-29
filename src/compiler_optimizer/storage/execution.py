@@ -18,6 +18,29 @@ from compiler_optimizer.storage.errors import ClaimLost, StateError
 
 
 class ExecutionStorage:
+    def force_stop_execution(self, task_id):
+        """Atomically stop admission and revoke the active dispatcher's write authority."""
+        with self._transaction() as db:
+            task = self._task(db, task_id)
+            if task["status"] in {"completed", "failed"}:
+                return
+            db.execute(
+                "UPDATE tasks SET status='failed', revision=revision+1 WHERE task_id=?",
+                (task_id,),
+            )
+            self._history(db, task_id, "failed", task["revision"] + 1, "user_stopped")
+            db.execute(
+                "UPDATE submission_executions SET finished=1, stage='failed', "
+                "error_code='user_stopped' WHERE task_id=?",
+                (task_id,),
+            )
+            db.execute("UPDATE dispatch_claims SET expires_ms=0 WHERE task_id=?", (task_id,))
+            db.execute(
+                "UPDATE cohort_runs SET state='cancelling' WHERE task_id=? "
+                "AND state NOT IN ('completed','cancelled')",
+                (task_id,),
+            )
+
     def dispatch_now(self, db):
         """Milliseconds on the database clock, so coordinators on different hosts agree."""
         if getattr(self, "_postgres", None) is not None:

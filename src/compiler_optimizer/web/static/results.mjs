@@ -1,13 +1,31 @@
 import {UUID} from './submission.mjs';
 
 const unavailable = 'Unavailable';
+const activityViews = new WeakMap();
 export const humanize = value => typeof value === 'string' ? value.replaceAll('_', ' ') : unavailable;
+export const reasonText = value => ({
+  benchmark_not_qualified: 'Benchmarks did not demonstrate a reliable improvement.',
+  no_reliable_improvement: 'No candidate demonstrated a reliable improvement.',
+  no_reliable_weighted_gain: 'The combined runtime and memory improvement was not reliable.',
+  generation_failed: 'The agent could not produce a valid code change.',
+  generation_abstained: 'The agent did not find a safe change to propose.',
+  verification_failed: 'The changed code failed automated verification.',
+  review_veto_or_abstention: 'A reviewer rejected the change or could not approve it.',
+  duplicate_source: 'This code was already tested in another proposal.',
+  candidate_failed_during_measurement: 'The candidate failed while benchmarks were running.',
+  incomparable_environment_or_baseline: 'The candidate and original could not be compared under matching conditions.',
+  user_stopped: 'You cancelled this task.',
+  baseline_rejected: 'The original program failed verification.',
+  improvement_found: 'A candidate met the improvement requirements.',
+  max_tries_reached: 'All configured attempts were used.',
+}[value] || (value ? humanize(value) : 'No reason recorded.'));
 export function metricText(metric, role) {
   const value = metric?.[role];
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ?
     `${value.toLocaleString(undefined, {maximumFractionDigits: 6})} ${metric.unit}` : unavailable;
 }
 export function decision(task) {
+  if (task?.reason === 'user_stopped') return 'Task cancelled';
   if (task?.state === 'rejected') return 'Submitted baseline rejected';
   if (task?.state === 'failed') return 'Task failed';
   if (task?.state !== 'completed') return 'Results pending';
@@ -34,12 +52,14 @@ export function renderResults(root, task) {
     parent.append(element); return element;
   }
   function checks(items, parent) {
-    if (!items?.length) { node('p', 'Summarized checks unavailable. Empty evidence is not approval.', parent); return; }
+    if (!items?.length) { node('p', 'No check results recorded.', parent); return; }
     const list = node('ul', undefined, parent);
     for (const check of items) node('li', `${check.name}: ${humanize(check.outcome)}${check.reason ? ` — ${humanize(check.reason)}` : ''}`, list);
   }
   function context(value, parent) {
-    const list = node('dl', undefined, parent);
+    const details = node('details', undefined, parent);
+    node('summary', 'Measurement environment', details);
+    const list = node('dl', undefined, details);
     for (const [key, name] of [['compiler', 'Compiler'], ['image_digest', 'Compiler image'], ['worker', 'Worker'], ['hardware', 'Hardware']]) {
       node('dt', name, list); node('dd', value?.[key] || unavailable, list);
     }
@@ -47,19 +67,19 @@ export function renderResults(root, task) {
   function metrics(measurement, parent) {
     node('h5', `Workload: ${measurement.workload}`, parent);
     node('p', `Target: ${measurement.target || unavailable} · Execution: ${humanize(measurement.execution_mode)}`, parent);
-    const qualification = measurement.performance_qualified === true ? 'Qualified by backend evidence' :
-      measurement.performance_qualified === false ? 'Not qualified; these measurements do not establish a reliable gain' : unavailable;
-    node('p', `Performance qualification: ${qualification}`, parent);
+    const qualification = measurement.performance_qualified === true ? 'Meets the benchmark requirements' :
+      measurement.performance_qualified === false ? 'No reliable improvement demonstrated' : 'Not recorded';
+    node('p', `Benchmark result: ${qualification}`, parent);
     const wrap = node('div', undefined, parent); wrap.className = 'measurement-scroll'; wrap.tabIndex = 0;
     wrap.setAttribute('aria-label', 'Original and candidate measurements');
     const table = node('table', undefined, wrap);
-    node('caption', 'Same-workload paired measurements; candidate may be excluded', table);
+    node('caption', 'Original and candidate, tested on the same workload', table);
     const header = node('tr', undefined, node('thead', undefined, table));
     for (const name of ['Measure', 'Original', 'Candidate', 'Observations']) {
       node('th', name, header).scope = 'col';
     }
     const body = node('tbody', undefined, table);
-    for (const [key, name] of [['runtime', 'Median runtime'], ['peak_memory', 'Peak RSS']]) {
+    for (const [key, name] of [['runtime', 'Median runtime'], ['peak_memory', 'Peak memory (RSS)']]) {
       const row = node('tr', undefined, body); node('th', name, row).scope = 'row';
       for (const role of ['baseline', 'candidate']) node('td', metricText(measurement[key], role), row);
       node('td', measurement[key]?.repetitions ? String(measurement[key].repetitions) : unavailable, row);
@@ -67,26 +87,62 @@ export function renderResults(root, task) {
     }
     context(measurement.context, parent);
   }
+  const previousActivity = activityViews.get(root);
+  const sameTask = previousActivity && previousActivity.taskId === task?.task_id;
+  const activityOpen = sameTask ? previousActivity.details.open : true;
+  const activityFilter = sameTask ? previousActivity.filter.value : 'all';
   root.replaceChildren();
-  node('h4', decision(task));
-  node('h4', 'Backend provenance');
-  node('p', `Backend: ${humanize(task?.backend)}${task?.backend_identity ? ` (${task.backend_identity})` : ''}`);
-  node('p', 'Backend identities come from recorded agent receipts. A model-backed receipt does not mean every operation required an inference call.');
-  node('h4', 'Agent activity');
-  if (!task?.agent_activity?.length) node('p', 'No agent receipts recorded yet. Calls in progress are not included.');
-  else {
-    const list = node('ul');
-    for (const agent of task.agent_activity) {
+  node('h4', decision(task)).className = 'result-outcome';
+  const diagnostics = doc.createElement('div'); diagnostics.className = 'run-diagnostics';
+  const backend = doc.createElement('details');
+  node('summary', 'Backend details', backend);
+  node('p', `Backend: ${humanize(task?.backend)}${task?.backend_identity ? ` (${task.backend_identity})` : ''}`, backend);
+  node('p', 'Backend identity is recorded per agent operation. Some checks run without calling a model.', backend);
+  const activity = node('details', undefined, diagnostics); activity.className = 'agent-activity'; activity.open = activityOpen;
+  node('summary', 'Agent activity', activity);
+  node('p', 'These records show finished agent steps. Review decisions appear under Proposals and reviews.', activity);
+  const filterLabel = node('label', 'Filter by agent', activity);
+  filterLabel.htmlFor = 'agent-activity-filter';
+  const filter = node('select', undefined, activity); filter.id = 'agent-activity-filter';
+  for (const role of ['all', 'performance', 'memory', 'architecture', 'correctness', 'critic', 'benchmark']) {
+    const option = node('option', role === 'all' ? 'All agents' : role.charAt(0).toUpperCase() + role.slice(1), filter);
+    option.value = role;
+  }
+  filter.value = activityFilter;
+  const activityContent = node('div', undefined, activity);
+  activityViews.set(root, {taskId: task?.task_id, details: activity, filter});
+  function showActivity() {
+    activityContent.replaceChildren();
+    if (!task?.agent_activity?.length) {
+      node('p', 'No completed or failed agent steps recorded yet. Active steps appear after they finish.', activityContent);
+      return;
+    }
+    const records = task.agent_activity.filter(agent => filter.value === 'all' || agent.role === filter.value);
+    if (!records.length) {
+      node('p', 'No recorded activity for this agent yet.', activityContent);
+      return;
+    }
+    const list = node('ul', undefined, activityContent);
+    for (const agent of records) {
       const item = node('li', `${humanize(agent.role)}: ${humanize(agent.status)}${agent.error ? ` · ${humanize(agent.error)}` : ''}`, list);
-      node('p', `Backend: ${agent.backend_identity || unavailable}`, item).className = 'identity';
-      node('p', `Operation: ${agent.operation_id}`, item).className = 'identity';
+      for (const [key, name] of [['started_at_ms', 'Started'], ['finished_at_ms', 'Finished']]) {
+        node('p', `${name}: ${Number.isFinite(agent[key]) ? new Date(agent[key]).toLocaleString() : unavailable}`, item);
+      }
+      node('p', `Time taken: ${Number.isFinite(agent.duration_ms) && agent.duration_ms >= 0 ? `${(agent.duration_ms / 1000).toLocaleString(undefined, {maximumFractionDigits: 3})} s` : unavailable}`, item);
+      const meta = node('details', undefined, item);
+      node('summary', 'Operation details', meta);
+      node('p', `Backend: ${agent.backend_identity || unavailable}`, meta).className = 'identity';
+      node('p', `Operation: ${agent.operation_id}`, meta).className = 'identity';
     }
   }
-  node('h4', 'Recovery events');
-  if (!task?.recovery_events?.length) node('p', 'No recovery attempt records available. This does not establish that no retries occurred.');
+  filter.addEventListener('change', showActivity);
+  showActivity();
+  const attempts = node('details', undefined, diagnostics);
+  node('summary', 'Execution attempts', attempts);
+  if (!task?.recovery_events?.length) node('p', 'No execution attempt records have been published yet.', attempts);
   else {
-    node('p', 'Recorded execution attempts include normal completion as well as retries and failures. Records appear when candidate evaluation evidence is published.');
-    const list = node('ol');
+    node('p', 'Attempt numbers restart for each proposal. Attempt 1 is its first execution; higher numbers are retries.', attempts);
+    const list = node('ul', undefined, attempts);
     for (const event of task.recovery_events) {
       const item = node('li', `Attempt ${event.attempt}: ${humanize(event.status)}`, list);
       node('p', `Proposal: ${event.proposal_id} · Worker: ${event.worker_id || unavailable}`, item).className = 'identity';
@@ -95,46 +151,48 @@ export function renderResults(root, task) {
       }
     }
   }
+  diagnostics.append(backend);
   if (!task || !['completed', 'failed', 'rejected'].includes(task.state)) {
-    node('p', 'Results and downloads become available after the task finishes.'); return;
+    node('p', 'Results and downloads become available after the task finishes.');
+    root.append(diagnostics); return;
   }
   const result = task.result;
   if (result?.candidate_loop) {
-    node('p', `Candidate search: ${result.candidate_loop.tries_used} of ${result.candidate_loop.max_tries} tries used · ${humanize(result.candidate_loop.stop_reason)}`);
+    node('p', `Candidates attempted: ${result.candidate_loop.tries_used} of ${result.candidate_loop.max_tries}. ${reasonText(result.candidate_loop.stop_reason)}`);
   }
-  node('p', `Reason: ${humanize(result?.reason || task.reason)}`);
-  if (result?.outcome === 'baseline_retained') node('p', 'The original is the selected result. Candidate measurements below are not a speedup claim for the retained program.');
-  node('p', 'Passing checks cover the recorded inputs and do not prove equivalence for every input.');
-  node('p', `Execution: ${humanize(task.execution_mode)} · Target: ${task.target || unavailable}`);
+  node('p', reasonText(result?.reason || task.reason));
+  if (result?.outcome === 'baseline_retained') node('p', 'Your original code is the result of this run. The measurements below describe proposed changes that were not selected.');
+  node('p', `Execution: ${humanize(task.execution_mode)} · Target: ${task.target || unavailable}`, backend);
   if (result) {
-    node('p', `Selected source SHA-256: ${result.selected_source?.sha256 || unavailable}`).className = 'identity';
-    node('p', `Selected source size: ${result.selected_source?.size_bytes ?? unavailable} bytes`);
-    node('p', `Report SHA-256: ${result.report?.sha256 || unavailable}`).className = 'identity';
-    node('h4', 'Selected result measurements');
+    const files = node('details', undefined, backend);
+    node('summary', 'File verification', files);
+    node('p', `Result code SHA-256: ${result.selected_source?.sha256 || unavailable}`, files).className = 'identity';
+    node('p', `Result code size: ${result.selected_source?.size_bytes ?? unavailable} bytes`, files);
+    node('p', `Report SHA-256: ${result.report?.sha256 || unavailable}`, files).className = 'identity';
+    node('h4', 'Result measurements');
     if (result.runtime || result.peak_memory) metrics({...result, workload: 'selected candidate summary',
       target: task.target, execution_mode: task.execution_mode}, root);
     else {
-      node('p', 'Comparable selected-result runtime and peak RSS are unavailable. Per-proposal evidence follows where recorded.');
-      context(result.context, root);
+      node('p', 'No comparable measurements are recorded for the result code. Check each proposal below for its measurements.');
     }
   }
   node('h4', 'Overall checks'); checks(task.checks?.length ? task.checks : result?.checks);
   if (result) {
-    node('h4', 'Proposals and reviewer outcomes');
-    if (!result.candidates?.length) node('p', 'Proposal summaries unavailable. Consult the evidence bundle.');
+    node('h4', 'Proposals and reviews');
+    if (!result.candidates?.length) node('p', 'No proposal summaries recorded.');
     for (const candidate of result.candidates || []) {
       const section = node('section'); section.className = 'proposal';
       const role = candidate.role ? `${humanize(candidate.role)} proposal` : 'Proposal';
       const status = candidate.state === 'excluded' ? 'Not eligible for selection' : humanize(candidate.state);
       node('h5', `${role.charAt(0).toUpperCase()}${role.slice(1)} · ${status}`, section);
       node('p', candidate.proposal_id, section).className = 'identity';
-      node('p', `Reasons: ${candidate.reasons?.length ? candidate.reasons.map(humanize).join(', ') : 'None recorded'}`, section);
+      node('p', candidate.reasons?.length ? candidate.reasons.map(reasonText).join(' ') : 'No selection issues recorded.', section);
       checks(candidate.checks, section);
-      if (!candidate.measurements?.length) node('p', 'Comparable runtime, peak memory, uncertainty and measurement context unavailable.', section);
+      if (!candidate.measurements?.length) node('p', 'No benchmark measurements recorded for this proposal.', section);
       for (const measurement of candidate.measurements || []) metrics(measurement, section);
     }
   }
-  const details = node('details'); details.open = true;
+  const details = node('details'); details.className = 'source-details';
   node('summary', 'Original and selected source', details);
   const original = task.sources?.original, selected = task.sources?.selected;
   if (original && selected) node('p', JSON.stringify(original) === JSON.stringify(selected) ?
@@ -142,7 +200,9 @@ export function renderResults(root, task) {
   const columns = node('div', undefined, details); columns.className = 'source-comparison';
   for (const [name, files] of [['Original submitted source', original], ['Selected source', selected]]) {
     const column = node('section', undefined, columns); node('h5', name, column);
-    if (!files?.length) node('p', 'Preview unavailable. Use an available verified download for complete evidence.', column);
+    if (!files?.length) node('p', name === 'Selected source' && task.state !== 'completed' ?
+      'No result code was selected because this task did not complete.' :
+      'Preview unavailable. Download the result code or reports to inspect the saved files.', column);
     for (const source of files || []) {
       node('p', source.name, column).className = 'identity';
       const pre = node('pre', undefined, column); pre.tabIndex = 0;
@@ -154,7 +214,9 @@ export function renderResults(root, task) {
   if (!task.sources?.generated?.length) node('p', 'No generated candidate source is available in the recorded evidence.', details);
   for (const candidate of task.sources?.generated || []) {
     const section = node('section', undefined, details); section.className = 'proposal';
-    node('h5', `${humanize(candidate.role || 'proposal')} · ${humanize(candidate.state)}`, section);
+    const role = candidate.role ? `${humanize(candidate.role)} proposal` : 'Proposal';
+    const status = candidate.state === 'excluded' ? 'Not eligible for selection' : humanize(candidate.state);
+    node('h5', `${role.charAt(0).toUpperCase()}${role.slice(1)} · ${status}`, section);
     node('p', candidate.proposal_id, section).className = 'identity';
     const reasons = result?.candidates?.find(item => item.proposal_id === candidate.proposal_id)?.reasons || [];
     if (!candidate.files?.length) node('p', candidate.state === 'skipped' ?
@@ -168,6 +230,7 @@ export function renderResults(root, task) {
       node('code', source.text, pre);
     }
   }
+  root.append(diagnostics);
 }
 
 export class DownloadController {
