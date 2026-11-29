@@ -60,7 +60,12 @@ def validate_workflow(value):
 
         debate = DebatePolicy.parse(value["debate_policy"])
         require(
-            len(names) * debate.max_rounds <= policy.maximum_candidates,
+            (
+                debate.max_rounds
+                if debate.search_mode == "until_improvement"
+                else len(names) * debate.max_rounds
+            )
+            <= policy.maximum_candidates,
             "all debate rounds must fit the cohort candidate budget",
         )
     RecoveryPolicy.parse(value["recovery_policy"])

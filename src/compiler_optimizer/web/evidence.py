@@ -5,6 +5,7 @@ import json
 import math
 import re
 
+from compiler_optimizer.shared.benchmarking import BenchmarkPlan
 from compiler_optimizer.shared.manifest import require
 from compiler_optimizer.shared.transfer import validate_task_id
 from compiler_optimizer.workers.package import unbundle
@@ -36,7 +37,126 @@ class Evidence:
         self.rows = catalog.get("artifacts", [])
         self.refs = {row["artifact"]["sha256"]: row["artifact"] for row in self.rows}
 
-    def read(self, ref, *, document=True, abstention=False):
+    def activity(self):
+        """Summarize only verified task-owned receipts; never expose raw errors or leases."""
+        agents, recovery = [], []
+        for row in self.rows:
+            if row["kind"] == "agent-rpc":
+                receipt = self.read(row["artifact"])
+                role, status = receipt.get("role"), receipt.get("status")
+                require(
+                    role
+                    in {
+                        "performance",
+                        "memory",
+                        "architecture",
+                        "correctness",
+                        "critic",
+                        "benchmark",
+                    },
+                    "invalid agent role",
+                )
+                require(status in {"completed", "failed"}, "invalid agent status")
+                operation = receipt.get("operation")
+                require(
+                    isinstance(operation, str) and re.fullmatch(r"[a-z0-9:-]{1,200}", operation),
+                    "invalid agent operation",
+                )
+                identity = None
+                provenance = receipt.get("provenance")
+                if provenance:
+                    require(
+                        status == "completed"
+                        and provenance.get("schema_version") == 1
+                        and provenance.get("role", "").lower() == role
+                        and provenance.get("request_sha256") == receipt.get("request_sha256")
+                        and receipt.get("request", {}).get("sha256")
+                        == receipt.get("request_sha256")
+                        and re.fullmatch(r"[0-9a-f]{64}", provenance.get("response_sha256", "")),
+                        "agent provenance mismatch",
+                    )
+                    identity = provenance.get("backend")
+                    require(
+                        isinstance(identity, str)
+                        and re.fullmatch(r"[a-zA-Z0-9_.:/-]{1,300}", identity),
+                        "invalid backend identity",
+                    )
+                agents.append(
+                    {
+                        "role": role,
+                        "operation_id": operation,
+                        "status": status,
+                        "backend_identity": identity,
+                        "error": label(receipt["error"]) if receipt.get("error") else None,
+                    }
+                )
+            elif row["kind"] == "candidate-evaluation":
+                evaluation = self.read(row["artifact"], abstention=True)
+                proposal = evaluation.get("proposal_id")
+                validate_task_id(proposal)
+                require(row["owner_id"] == proposal, "activity proposal mismatch")
+                record = evaluation.get("recovery") or {}
+                job = record.get("job") or {}
+                if job:
+                    require(
+                        job.get("task_id") == self.task_id and job.get("proposal_id") == proposal,
+                        "recovery task mismatch",
+                    )
+                    validate_task_id(job.get("job_id"))
+                for attempt in record.get("attempts", []):
+                    require(attempt.get("job_id") == job.get("job_id"), "recovery job mismatch")
+                    count = attempt.get("attempt")
+                    require(type(count) is int and 0 < count <= 10000, "invalid recovery attempt")
+                    worker = attempt.get("worker_id")
+                    if worker:
+                        validate_task_id(worker)
+
+                    def timestamp(key, attempt=attempt):
+                        value = attempt.get(key)
+                        require(
+                            value is None or type(value) is int and 0 <= value <= 8640000000000000,
+                            "invalid event time",
+                        )
+                        return value
+
+                    recovery.append(
+                        {
+                            "proposal_id": proposal,
+                            "job_id": job["job_id"],
+                            "attempt": count,
+                            "status": label(attempt["status"]),
+                            "worker_id": worker,
+                            "started_at_ms": timestamp("started_ms"),
+                            "finished_at_ms": timestamp("finished_ms"),
+                        }
+                    )
+        agents.sort(key=lambda r: (r["role"], r["operation_id"]))
+        recovery.sort(key=lambda r: (r["started_at_ms"] or 0, r["proposal_id"], r["attempt"]))
+        identities = sorted({r["backend_identity"] for r in agents if r["backend_identity"]})
+
+        def category(identity):
+            if identity.startswith("model-v1:replay:") or identity == "replay-v1":
+                return "replay"
+            if identity.startswith("model-v1:"):
+                return "model"
+            return "deterministic" if identity == "deterministic-v1" else "unavailable"
+
+        categories = {category(identity) for identity in identities}
+        backend = (
+            next(iter(categories))
+            if len(categories) == 1
+            else "mixed"
+            if categories
+            else "unavailable"
+        )
+        return {
+            "backend": backend,
+            "backend_identity": ", ".join(identities) or None,
+            "agent_activity": agents,
+            "recovery_events": recovery,
+        }
+
+    def read(self, ref, *, document=True, abstention=False, versions=(1,)):
         digest = ref.get("sha256")
         require(
             isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest),
@@ -68,14 +188,14 @@ class Evidence:
             and result.get("reason") in {"generation_abstained", "generation_failed"}
         )
         if not isinstance(result, dict) or (
-            result.get("schema_version") != 1 and not supported_abstention
+            result.get("schema_version") not in versions and not supported_abstention
         ):
             raise ValueError("unsupported evidence version")
         if "task_id" in result:
             require(result["task_id"] == self.task_id, "evidence task mismatch")
         return result
 
-    def sources(self, selected_ref=None):
+    def sources(self, selected_ref=None, candidates=()):
         originals = [
             r["artifact"] for r in self.rows if r["kind"] == "source" and r["owner_id"] == "task"
         ]
@@ -96,7 +216,39 @@ class Evidence:
             except UnicodeError:
                 return None
 
-        return {"original": preview(original), "selected": preview(selected_ref)}
+        generated = []
+        require(
+            isinstance(candidates, (list, tuple)) and len(candidates) <= 100, "invalid candidates"
+        )
+        for candidate in candidates:
+            proposal = candidate["proposal_id"]
+            validate_task_id(proposal)
+            matches = [
+                row["artifact"]
+                for row in self.rows
+                if row["kind"] == "source"
+                and row["owner_id"] == proposal
+                and (
+                    not candidate.get("source_sha256")
+                    or row["artifact"]["sha256"] == candidate["source_sha256"]
+                )
+            ]
+            require(len(matches) <= 1, "ambiguous generated source")
+            generated.append(
+                {
+                    "proposal_id": proposal,
+                    "role": candidate.get("role")
+                    if candidate.get("role") in {"performance", "memory", "architecture"}
+                    else None,
+                    "state": label(candidate["state"]),
+                    "files": preview(matches[0]) if matches else None,
+                }
+            )
+        return {
+            "original": preview(original),
+            "selected": preview(selected_ref),
+            "generated": generated,
+        }
 
     def candidates(self, report):
         result = []
@@ -193,7 +345,9 @@ class Evidence:
 
     def measurements(self, benchmark, evaluation):
         raw = self.read(benchmark["raw"]) if benchmark.get("raw") else {}
-        plan = self.read(benchmark["plan"]) if benchmark.get("plan") else {}
+        plan = self.read(benchmark["plan"], versions=(1, 2)) if benchmark.get("plan") else {}
+        if plan.get("schema_version") == 2:
+            BenchmarkPlan.parse(plan)
         before, after = raw.get("environment_before") or {}, raw.get("environment_after") or {}
         identity = (
             "execution_target",

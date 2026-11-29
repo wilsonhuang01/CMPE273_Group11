@@ -106,3 +106,48 @@ The corpus is withheld from generator/reviewer prompts during this task, not a
 secret from the operator or authenticated task owner. Keep a separate corpus for
 later scientific evaluation across many tasks; repeated human reuse of a held-out
 set can still cause overfitting.
+
+## Search until an improvement is found
+
+For website/automatic submissions, set this in the coordinator's environment or
+project `.env`:
+
+```sh
+CANDIDATE_MAX_TRIES=3
+```
+
+Restart `./project serve --no-start` with the same RPC agent configuration. Rebuild
+agent containers with `./project up` when updating model prompts. Choose **New run**
+in the website: existing tasks keep their frozen workflow. The setting accepts
+1–6 **total candidate attempts**, not attempts per role. It is mutually exclusive
+with `DEBATE_POLICY_JSON`. Leaving both unset preserves the existing single cohort.
+
+The coordinator reserves all try slots before execution and selects generators in
+configured role order, cycling when necessary (normally performance, memory,
+architecture, performance, …). Each candidate is generated and fully assessed
+before the next starts. A generation error, compilation/verification failure,
+review rejection, duplicate source, or lack of a reliable measured gain becomes
+input to the next attempt. The next generator receives the preceding candidate's
+patch when available, reviewer findings, automated failure details and compiler
+stderr. If generation failed before producing a valid patch, the feedback uses
+an empty previous patch and binds its lineage to the original source.
+
+Every attempt proposes a complete patch against the immutable original program.
+Compiler flags, verification policies, reviewers and measurement/selection gates
+remain frozen. Benchmark scores are not fed to generators; non-improvement is
+reported categorically. Confidence accounting reserves all configured slots,
+including slots unused after early success. The coordinator stops generating as
+soon as a committed candidate qualifies under the existing reliable-improvement
+selection rules, or the try/call/time budget is reached. The original is retained
+when no candidate qualifies. Duplicate candidates are not measured again but still
+consume their candidate slot. Calls and outcomes are journaled; resuming a task
+does not reset its limit or rerun completed measurements.
+
+The shorthand uses the normal task verification corpus and does not claim a
+held-out evaluation. To add a separate final corpus or customize call/time limits,
+use `DEBATE_POLICY_JSON` instead, with the existing policy fields plus
+`"search_mode": "until_improvement"`. In that mode `max_rounds` means total tries,
+and `heldout_cases` may be empty. When supplied, held-out cases retain the existing
+one-shot final gate: a failed final check retains the original, without searching
+against held-out results. Policies without `search_mode` retain legacy revision
+semantics and continue to require held-out cases.

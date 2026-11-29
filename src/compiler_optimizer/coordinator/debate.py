@@ -1,5 +1,6 @@
 """Bounded, restartable criticism/revision rounds over a predeclared selection cohort."""
 
+import base64
 import json
 import time
 from contextlib import nullcontext
@@ -45,6 +46,12 @@ class DebateCoordinator(CohortCoordinator):
 
     def _candidate_names(self, names, policy):
         require(self.debate_policy is not None, "new debate requires an operator debate policy")
+        if self.debate_policy.search_mode == "until_improvement":
+            require(
+                self.debate_policy.max_rounds <= policy.maximum_candidates,
+                "loop exceeds candidate budget",
+            )
+            return [names[index % len(names)] for index in range(self.debate_policy.max_rounds)]
         require(
             len(names) * self.debate_policy.max_rounds <= policy.maximum_candidates,
             "all debate rounds must fit the frozen selection candidate budget",
@@ -64,7 +71,13 @@ class DebateCoordinator(CohortCoordinator):
         repo = self.repository
         identifier = member["proposal_id"]
         generated = any(p.proposal_id == identifier for p in repo.list_proposals(task_id))
-        record = {"task_id": task_id, "proposal_id": identifier, "reason": reason}
+        record = {
+            "schema_version": 1,
+            "task_id": task_id,
+            "proposal_id": identifier,
+            "reason": reason,
+            "attempted": generated,
+        }
         ref = repo.artifacts.put(json.dumps(record, sort_keys=True).encode())
         repo.record_selection_progress(
             task_id, identifier, "assessment_failed" if generated else "generation_failed", ref
@@ -79,6 +92,8 @@ class DebateCoordinator(CohortCoordinator):
                 task_id, slot["proposal_id"], "revision_requested", json.loads(cached)
             )
             return True
+        if repo.debate_run(task_id)["policy"].get("search_mode") == "until_improvement":
+            return self._loop_feedback(task_id, slot)
         progress = next(
             (p for p in repo.selection_progress(task_id) if p["proposal_id"] == slot["parent_id"]),
             None,
@@ -144,13 +159,104 @@ class DebateCoordinator(CohortCoordinator):
         repo.debate_event(task_id, slot["proposal_id"], "revision_requested", context)
         return True
 
+    def _loop_feedback(self, task_id, slot):
+        """Return the previous outcome to the next generator without adapting to timing noise."""
+        repo = self.repository
+        progress = next(
+            (p for p in repo.selection_progress(task_id) if p["proposal_id"] == slot["parent_id"]),
+            None,
+        )
+        if progress is None:
+            return False
+        with repo._transaction(write=False) as db:
+            previous = json.loads(repo.artifacts.get(repo._ref(db, progress["evidence_key"])))
+            request = repo._load(
+                db, "requests", pb.OptimizationRequest, "proposal_id", slot["parent_id"]
+            )
+        parent = next(
+            (p for p in repo.list_proposals(task_id) if p.proposal_id == slot["parent_id"]), None
+        )
+        patch = next(
+            (
+                row
+                for row in repo.list_artifacts(task_id)
+                if row["kind"] == "selection-patch" and row["owner_id"] == slot["parent_id"]
+            ),
+            None,
+        )
+        audit = repo.preview_debate_selection(task_id)
+        candidate = next(c for c in audit["candidates"] if c["proposal_id"] == slot["parent_id"])
+        feedback = {
+            "outcome": progress["status"],
+            "reasons": candidate["reasons"],
+            "reviews": previous.get("reviews", {}),
+            "instruction": (
+                "Propose a different safe candidate. Correct the recorded failures; "
+                "do not repeat the previous source."
+            ),
+        }
+        if previous.get("message"):
+            feedback["generation_error"] = previous["message"]
+        result = next(
+            (
+                r
+                for r in repo.list_results(task_id)
+                if r.job_id == previous.get("verification_job_id")
+                and r.attempt == previous.get("verification_attempt")
+            ),
+            None,
+        )
+        if result is not None:
+            feedback["automated_passed"] = result.WhichOneof("outcome") == "success"
+            if result.WhichOneof("outcome") == "failure":
+                feedback["failure"] = {
+                    "reason": pb.FailureReason.Name(result.failure.reason),
+                    "message": result.failure.message,
+                    "test_id": result.failure.test_id,
+                }
+                if result.HasField("correctness_report"):
+                    feedback["correctness"] = json.loads(
+                        repo.artifacts.get(result.correctness_report)
+                    )
+                if result.HasField("log"):
+                    log = json.loads(repo.artifacts.get(result.log))
+                    feedback["compiler_diagnostics"] = [
+                        base64.b64decode(call.get("stderr_base64", "")).decode(
+                            "utf-8", errors="replace"
+                        )[:8192]
+                        for call in log.get("invocations", [])
+                        if call.get("phase") == "candidate_compile"
+                    ]
+        context = {
+            "schema_version": 1,
+            "round": slot["round_number"],
+            "parent_proposal_id": slot["parent_id"],
+            "parent_source_sha256": (parent or request).source.bundle.sha256,
+            "previous_patch": json.loads(
+                repo.artifacts.get(
+                    pb.ArtifactRef(**{key: patch[key] for key in ("key", "sha256", "size_bytes")})
+                )
+            )
+            if patch
+            else {},
+            "feedback": feedback,
+        }
+        data = json.dumps(context, sort_keys=True, allow_nan=False)
+        if len(data.encode()) > 262144:
+            return False
+        repo.bind_debate_context(task_id, slot["proposal_id"], data)
+        repo.debate_event(task_id, slot["proposal_id"], "revision_requested", context)
+        return True
+
     def _run(self, task_id):
         repo = self.repository
         run = repo.debate_run(task_id)
         require(run is not None, "resume requires a frozen debate session")
         if self.debate_policy is not None:
             require(
-                json.loads(self.debate_policy.encode()) == run["policy"], "debate policy is frozen"
+                json.loads(self.debate_policy.encode())
+                == json.loads(type(self.debate_policy).parse(run["policy"]).encode()),
+                "debate policy is frozen",
             )
         cached = repo.selection_report(task_id)
         if cached is not None:
@@ -172,6 +278,7 @@ class DebateCoordinator(CohortCoordinator):
                     "resume this task with its recovery controller",
                 )
         session = repo.get_selection_session(task_id)
+        iterative = run["policy"].get("search_mode") == "until_improvement"
         for slot, member in zip(run["slots"], session["members"], strict=True):
             if self._cancellation_requested(task_id):
                 return self._finish_cancelled(task_id)
@@ -185,7 +292,9 @@ class DebateCoordinator(CohortCoordinator):
             )
             if progress is None:
                 limit = repo.debate_limit(task_id)
-                if limit or repo.get_task(task_id)["status"] == "failed":
+                if iterative and repo.preview_debate_selection(task_id)["ranking"]:
+                    self._skip(task_id, member, "improvement_found")
+                elif limit or repo.get_task(task_id)["status"] == "failed":
                     self._skip(task_id, member, limit or "baseline_invalidated")
                 elif slot["parent_id"] is not None and not self._feedback(task_id, slot):
                     self._skip(task_id, member, "no_actionable_progress")
@@ -264,6 +373,20 @@ class DebateCoordinator(CohortCoordinator):
             repo.finish_debate_final(task_id, {"passed": True, "reason": "baseline_retained"})
             return
         run = repo.debate_run(task_id)
+        if (
+            run["policy"].get("search_mode") == "until_improvement"
+            and not run["policy"]["heldout_cases"]
+        ):
+            repo.finish_debate_final(
+                task_id,
+                {
+                    "passed": True,
+                    "proposal_id": identifier,
+                    "cases": [],
+                    "reason": "search_verification_only",
+                },
+            )
+            return
         if int(time.time() * 1000) >= run["deadline_ms"]:
             repo.finish_debate_final(task_id, {"passed": False, "reason": "time_budget_exhausted"})
             return

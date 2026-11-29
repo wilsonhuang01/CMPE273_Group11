@@ -77,6 +77,20 @@ class Settings:
     def from_env(cls, role: str, environ=None):
         env = os.environ if environ is None else environ
         debate_policy_json = env.get("DEBATE_POLICY_JSON", "")
+        if env.get("CANDIDATE_MAX_TRIES"):
+            from compiler_optimizer.shared.debate import DebatePolicy
+
+            if debate_policy_json:
+                raise ValueError("set CANDIDATE_MAX_TRIES or DEBATE_POLICY_JSON, not both")
+            try:
+                tries = int(env["CANDIDATE_MAX_TRIES"])
+            except (ValueError, TypeError):
+                raise ValueError("CANDIDATE_MAX_TRIES must be an integer from 1 to 6") from None
+            if not 1 <= tries <= 6:
+                raise ValueError("CANDIDATE_MAX_TRIES must be from 1 to 6")
+            debate_policy_json = (
+                DebatePolicy(max_rounds=tries, search_mode="until_improvement").encode().decode()
+            )
         if debate_policy_json:
             from compiler_optimizer.shared.debate import DebatePolicy
 

@@ -263,6 +263,16 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "candidate_loop": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "max_tries": {"type": "integer", "minimum": 1, "maximum": 6},
+            "tries_used": {"type": "integer", "minimum": 0, "maximum": 6},
+            "stop_reason": {"enum": ["improvement_found", "max_tries_reached", "time_budget_exhausted", "call_budget_exhausted", "baseline_invalidated", "no_actionable_progress", "heldout_evaluation_failed"]}
+          },
+          "required": ["max_tries", "tries_used", "stop_reason"]
+        },
         "outcome": {
           "enum": [
             "candidate_selected",
@@ -398,16 +408,173 @@
         "report"
       ]
     },
+    "agent_activity": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "role": {
+          "enum": [
+            "performance",
+            "memory",
+            "architecture",
+            "correctness",
+            "critic",
+            "benchmark"
+          ]
+        },
+        "operation_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "status": {
+          "enum": [
+            "completed",
+            "failed"
+          ]
+        },
+        "backend_identity": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "role",
+        "operation_id",
+        "status",
+        "backend_identity",
+        "error"
+      ]
+    },
+    "recovery_event": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "proposal_id": {
+          "type": "string",
+          "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "job_id": {
+          "type": "string",
+          "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000
+        },
+        "status": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "worker_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "started_at_ms": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 8640000000000000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "finished_at_ms": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 8640000000000000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "proposal_id",
+        "job_id",
+        "attempt",
+        "status",
+        "worker_id",
+        "started_at_ms",
+        "finished_at_ms"
+      ]
+    },
     "task": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
         "sources": {
-          "type": "object", "additionalProperties": false,
-          "properties": {"original": {"$ref": "#/$defs/source_preview"}, "selected": {"$ref": "#/$defs/source_preview"}},
-          "required": ["original", "selected"]
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "original": {
+              "$ref": "#/$defs/source_preview"
+            },
+            "selected": {
+              "$ref": "#/$defs/source_preview"
+            },
+            "generated": {
+              "type": "array",
+              "maxItems": 100,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "proposal_id": {"$ref": "#/$defs/task/properties/task_id"},
+                  "role": {"enum": ["performance", "memory", "architecture", null]},
+                  "state": {"type": "string", "minLength": 1},
+                  "files": {"$ref": "#/$defs/source_preview"}
+                },
+                "required": ["proposal_id", "role", "state", "files"]
+              }
+            }
+          },
+          "required": [
+            "original",
+            "selected"
+          ]
         },
-        "checks": {"type": "array", "items": {"$ref": "#/$defs/check"}},
+        "checks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/check"
+          }
+        },
         "schema_version": {
           "const": 1
         },
@@ -474,7 +641,8 @@
             "deterministic",
             "replay",
             "model",
-            "unavailable"
+            "unavailable",
+            "mixed"
           ]
         },
         "backend_identity": {
@@ -520,6 +688,18 @@
             "source",
             "bundle"
           ]
+        },
+        "agent_activity": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/agent_activity"
+          }
+        },
+        "recovery_events": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/recovery_event"
+          }
         }
       },
       "required": [

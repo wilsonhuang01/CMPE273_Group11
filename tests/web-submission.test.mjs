@@ -127,3 +127,85 @@ test('receipt storage failure still preserves the pre-upload request for recover
   const recovered = await new SubmissionFlow(env).submit(example);
   assert.equal(recovered.body.request_id, JSON.parse(env.requests[0].body).request_id);
 });
+
+// Execute the actual browser entry point against a minimal document/storage double.
+// This checks startup side effects rather than just testing a routing helper.
+async function startup(pathname) {
+  const id = '253f5b32-932f-4f15-af7c-30eaa5d014b4';
+  const record = {body: {schema_version: 1, request_id: id, example_id: 'sum-array',
+    example_sha256: 'a'.repeat(64), target: 'linux-aarch64'}, receipt: {
+    schema_version: 1, request_id: id, task_id: id, status_url: `/api/v1/tasks/${id}`}};
+  const stored = JSON.stringify(record), nodes = new Map(), requests = [], navigations = [];
+  const events = new Map(); let doc;
+  class Element {
+    constructor(tag) {
+      this.tag = tag; this.ownerDocument = doc; this.children = []; this.files = [];
+      this.textContent = ''; this.value = ''; this.classList = {toggle() {}};
+    }
+    append(...children) { this.children.push(...children); }
+    replaceChildren(...children) { this.children = children; }
+    setAttribute(name, value) { this[name] = value; }
+    addEventListener() {}
+    focus() {}
+  }
+  doc = {hidden: false, createElement: tag => new Element(tag), addEventListener() {},
+    getElementById(id) {
+      if (!nodes.has(id)) nodes.set(id, new Element('element'));
+      return nodes.get(id);
+    }};
+  const globals = {
+    document: doc, location: {pathname}, history: {pushState: (...args) => navigations.push(args)},
+    navigator: {locks: {request: async (_name, _options, action) => action()}},
+    localStorage: {getItem: () => stored, setItem() { throw new Error('Startup must not write storage'); },
+      removeItem() { throw new Error('Startup must not delete the saved task'); }},
+    addEventListener: (name, handler) => events.set(name, handler),
+    Option: class extends Element { constructor(text, value) { super('option'); this.textContent = text; this.value = value; } },
+    indexedDB: {open() {
+      const request = {result: {close() {}, transaction() {
+        const transaction = {objectStore: () => ({get: () => ({result: null})})};
+        queueMicrotask(() => transaction.oncomplete()); return transaction;
+      }}};
+      queueMicrotask(() => request.onsuccess()); return request;
+    }},
+    fetch: async (url, options = {}) => {
+      requests.push({url, ...options});
+      if (url === '/api/v1/examples') return {ok: false, status: 503,
+        json: async () => ({schema_version: 1, error: {code: 'backend_unavailable'}})};
+      return {ok: true, status: 200, json: async () => ({schema_version: 1, task_id: id,
+        state: 'completed', stage: 'completed', result: null, backend: 'unavailable',
+        downloads: {source: false, bundle: false}})};
+    },
+  };
+  const originals = new Map(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+  try {
+    for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, {configurable: true, writable: true, value});
+    await import(new URL(`../src/compiler_optimizer/web/static/app.mjs?startup=${randomUUID()}`, import.meta.url));
+    await new Promise(resolve => setImmediate(resolve));
+    return {id, nodes, requests, navigations};
+  } finally {
+    events.get('pagehide')?.();
+    for (const [key, descriptor] of originals) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else delete globalThis[key];
+    }
+  }
+}
+
+test('workspace with a saved receipt does not navigate to or poll its task when the backend is offline', async () => {
+  const {id, nodes, requests, navigations} = await startup('/');
+  assert.deepEqual(navigations, []);
+  assert.deepEqual(requests.map(request => request.url), ['/api/v1/examples']);
+  assert.equal(nodes.get('task').hidden, true);
+  assert.equal(nodes.get('saved-task-link').hidden, false);
+  assert.equal(nodes.get('saved-task-link').href, `/tasks/${id}`);
+  assert.ok(nodes.get('notice').textContent.includes('optimizer service or durable request storage'));
+});
+
+test('an explicit saved-task permalink still reads its task without resubmission', async () => {
+  const id = '253f5b32-932f-4f15-af7c-30eaa5d014b4';
+  const {nodes, requests, navigations} = await startup(`/tasks/${id}`);
+  assert.deepEqual(navigations, []);
+  assert.ok(requests.some(request => request.url === `/api/v1/tasks/${id}`));
+  assert.ok(requests.every(request => (request.method || 'GET') === 'GET'));
+  assert.equal(nodes.get('task').hidden, false);
+});

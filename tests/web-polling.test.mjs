@@ -77,6 +77,18 @@ test('one in-flight read; repeated manual retries cannot overlap it', async () =
   assert.equal(env.poller.state.nextReadAt, env.options.now() + 2000);
 });
 
+test('routine polling preserves the schedule line while a read is in flight', async () => {
+  let resolve;
+  const env = environment([response(task()), () => new Promise(done => { resolve = done; })]);
+  await env.poller.start(ID);
+  const scheduled = env.poller.state.nextReadAt;
+  await env.advance(2000);
+  assert.equal(env.poller.state.inFlight, true);
+  assert.equal(env.poller.state.nextReadAt, scheduled);
+  resolve(response(task())); await settle();
+  assert.equal(env.poller.state.nextReadAt, env.options.now() + 2000);
+});
+
 test('transport outage preserves stale lifecycle and last read, then recovers the same task', async () => {
   const env = environment([response(task()), new TypeError('network lost'),
     response(task('completed'))]);

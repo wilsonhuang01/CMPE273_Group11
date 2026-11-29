@@ -1,6 +1,6 @@
 import {SubmissionFlow, STORAGE_KEY, UUID, TARGETS} from './submission.mjs';
 import {TaskPoller} from './polling.mjs';
-import {DownloadController, renderResults, saveAttachment} from './results.mjs';
+import {DownloadController, createResultRenderer, saveAttachment} from './results.mjs';
 import {PackageFlow, browserPackageStore} from './packages.mjs';
 
 const $ = id => document.getElementById(id);
@@ -24,7 +24,8 @@ const errors = {
 let catalog = [], saved = null, busy = false, storageFailed = false, taskId = null;
 let packageRecord = null, uploaded = null, uploadBusy = false, uploadStorageFailed = false;
 let packageLoading = true;
-let renderedTask = null, lastTaskState = null, downloading = false;
+let lastTaskState = null, downloading = false;
+const updateResults = createResultRenderer($('result-details'));
 const downloads = new DownloadController({save: saveAttachment, onChange: state => {
   downloading = state === 'downloading';
   const messages = {idle: '', downloading: 'Downloading and verifying the attachment…',
@@ -74,12 +75,11 @@ function text(id, value) { if ($(id).textContent !== value) $(id).textContent = 
 function showTask(state) {
   if (!taskId || state.taskId !== taskId) return;
   lastTaskState = state;
-  if (renderedTask !== state.task) {
-    renderedTask = state.task; renderResults($('result-details'), state.task);
-  }
+  updateResults(state.task);
   updateDownloads();
   text('task-status', state.task ? `${lifecycle[state.task.state]}${state.stale ? ' Last known status; this information is stale.' : ''}` : 'Task status unavailable.');
   text('task-stage', state.task?.stage?.replaceAll('_', ' ') || 'Stage detail unavailable');
+  text('task-activity', state.task ? `${state.task.agent_activity?.length || 0} agent receipts · ${state.task.recovery_events?.length || 0} execution attempt records` : 'Waiting for recorded evidence');
   text('task-reason', ['failed', 'rejected'].includes(state.task?.state) ?
     state.task.reason.replaceAll('_', ' ') : state.task ? 'No terminal failure reported' : 'Unavailable until status is read');
   const lastRead = state.lastReadAt === null ? 'No successful status read yet' : new Date(state.lastReadAt).toLocaleString();
@@ -96,7 +96,10 @@ function showTask(state) {
   text('connection-status', connections[state.connection]);
   text('next-read', state.nextReadAt === null ? '' : `Next status read: ${new Date(state.nextReadAt).toLocaleTimeString()}.`);
   $('task').classList.toggle('stale', state.stale);
-  $('refresh-task').disabled = state.inFlight;
+  // The controller already prevents overlapping reads. Keep an established
+  // task's refresh control visually stable during background polling.
+  $('refresh-task').disabled = state.inFlight && !state.task;
+  $('refresh-task').setAttribute('aria-busy', String(state.inFlight));
   $('refresh-task').textContent = state.connection === 'timed_out' ? 'Resume polling' :
     ['disconnected', 'error', 'not_found'].includes(state.connection) ? 'Retry status read' : 'Refresh task status';
 }
@@ -144,6 +147,8 @@ function render() {
   $('new-run').hidden = !saved && !taskId && !storageFailed;
   $('new-run').disabled = busy;
   $('saved-request').hidden = !saved || (!!taskId && taskId !== saved.body.request_id);
+  $('saved-task-link').hidden = !saved?.receipt;
+  $('saved-task-link').href = saved?.receipt ? `/tasks/${saved.receipt.task_id}` : '/';
   if (saved) {
     $('request-id').textContent = saved.body.request_id;
     $('saved-detail').textContent = saved.receipt ? 'Receipt saved. Reopen the task at any time.' :
@@ -183,7 +188,8 @@ async function loadCatalog() {
   try {
     const response = await fetch('/api/v1/examples', {cache: 'no-store', signal: AbortSignal.timeout(15000)});
     const body = await response.json();
-    if (!response.ok || body.schema_version !== 1 || !Array.isArray(body.examples)) throw new Error('catalog');
+    if (!response.ok) throw new Error(body?.error?.code || 'catalog');
+    if (body.schema_version !== 1 || !Array.isArray(body.examples)) throw new Error('catalog');
     catalog = body.examples.filter(item => item.id === 'sum-array');
     $('example').replaceChildren();
     for (const item of catalog) {
@@ -192,16 +198,18 @@ async function loadCatalog() {
     }
     if (!catalog.length) $('example').append(new Option('No examples available', ''));
     if (!storageFailed && !saved && !taskId) notice(catalog.length ? 'Preview the example and check capability before running.' : 'No bundled examples are available. Reload examples to try again.');
-  } catch {
+  } catch (error) {
     catalog = [];
     $('example').replaceChildren(new Option('Examples unavailable', ''));
-    if (!storageFailed) notice('Cannot load examples. Check the service connection, then choose Reload examples. Saved submissions can still be retried.', true);
+    if (!storageFailed) notice(error.message === 'backend_unavailable' ?
+      'The optimizer service or durable request storage is unavailable. Restore the service, then choose Reload examples. Your saved task identity is preserved.' :
+      'Cannot load examples. Check the service connection, then choose Reload examples. Saved submissions can still be retried.', true);
   } finally { $('reload-catalog').disabled = false; preview(); }
 }
 
 function openTask(id, navigate = false) {
-  downloads.cancel(); renderedTask = null; lastTaskState = null;
-  renderResults($('result-details'), null);
+  downloads.cancel(); lastTaskState = null;
+  updateResults(null);
   taskId = id;
   if (navigate) history.pushState({}, '', `/tasks/${id}`);
   $('task').hidden = false;
@@ -295,7 +303,6 @@ addEventListener('pageshow', event => { if (event.persisted && taskId) void poll
 readSaved();
 if (saved && !storageFailed) notice(saved.receipt ? 'A previous receipt is saved. Open its task link or choose New run.' : 'A saved request needs receipt reconciliation. Retry the same submission; nothing is resent automatically.');
 route();
-if (saved?.receipt && location.pathname === '/') openTask(saved.receipt.task_id, true);
 void loadCatalog();
 void packageFlow.read().then(setPackage).catch(() => {
   uploadStorageFailed = true; text('package-status', errors.upload_storage_unavailable); render();

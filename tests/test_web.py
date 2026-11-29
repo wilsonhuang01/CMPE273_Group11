@@ -38,6 +38,15 @@ def setup(tmp_path):
     settings = Settings(ledger=tmp_path / "ledger.sqlite3", capability=capability)
     rpc = Mock()
     rpc.status.return_value = pb.OptimizationResult(status="accepted", stage="queued")
+
+    def download_activity(task_id, destination):
+        destination.mkdir()
+        (destination / "artifacts.json").write_text(
+            json.dumps({"task_id": task_id, "artifacts": []})
+        )
+        return destination
+
+    rpc.download_activity.side_effect = download_activity
     adapter = Adapter(settings, lambda timeout: rpc)
     return adapter, rpc
 

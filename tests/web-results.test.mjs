@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {DownloadController, decision, metricText, renderResults} from '../src/compiler_optimizer/web/static/results.mjs';
+import {DownloadController, createResultRenderer, decision, metricText, renderResults} from '../src/compiler_optimizer/web/static/results.mjs';
 
 const ID = '90093ed0-d470-4eda-a1b6-aa54173b000b';
 const bytes = new TextEncoder().encode('PK synthetic attachment');
@@ -101,6 +101,21 @@ function documentDouble() {
   return {root, text: () => text(root)};
 }
 
+test('identical poll snapshots preserve result nodes and open source disclosures', () => {
+  const {root} = documentDouble();
+  const update = createResultRenderer(root);
+  const task = {task_id: ID, state: 'completed', result: null, sources: {original: null, selected: null}};
+  update(task);
+  const children = [...root.children];
+  const details = root.children.find(node => node.tag === 'details');
+  details.open = true;
+  update(structuredClone(task));
+  assert.ok(root.children.every((node, index) => node === children[index]));
+  assert.equal(details.open, true);
+  update({...task, state: 'rejected', reason: 'baseline_rejected'});
+  assert.notEqual(root.children[0], children[0]);
+});
+
 test('source, reason and candidate evidence render as text with unavailable metrics and uncertainty', () => {
   const {root, text} = documentDouble();
   const code = '<script>unsafe()</script>';
@@ -128,4 +143,49 @@ test('failed and rejected tasks show diagnostics without pretending source or me
     assert.ok(text().includes('Preview unavailable'));
     assert.ok(!text().includes('Candidate selected'));
   }
+});
+
+test('active tasks show backend receipts and recovery attempts safely', () => {
+  const {root, text} = documentDouble();
+  renderResults(root, {state: 'running', backend: 'model', backend_identity: 'model-v1:bedrock:test',
+    agent_activity: [{role: 'performance', status: 'completed', operation_id: ID,
+      backend_identity: 'model-v1:bedrock:test'}, {role: 'memory', status: 'failed',
+      operation_id: ID, error: 'FAILED_PRECONDITION', backend_identity: null}],
+    recovery_events: [{proposal_id: ID, attempt: 2, status: 'lease_expired',
+      worker_id: null, started_at_ms: 1000, finished_at_ms: null}]});
+  assert.match(text(), /model-v1:bedrock:test/);
+  assert.match(text(), /memory: failed/);
+  assert.match(text(), /Attempt 2: lease expired/);
+  assert.match(text(), /Worker: Unavailable/);
+  assert.match(text(), /Results and downloads become available/);
+});
+
+test('source section includes rejected generated code as text and missing generation evidence', () => {
+  const {root, text} = documentDouble();
+  renderResults(root, {state: 'completed', sources: {original: [], selected: [], generated: [
+    {proposal_id: ID, role: 'performance', state: 'excluded',
+      files: [{name: 'main.c', text: '<script>generated()</script>'}]},
+    {proposal_id: ID, role: 'memory', state: 'excluded', files: null},
+  ]}});
+  assert.match(text(), /Original and selected source/);
+  assert.match(text(), /Generated candidate code/);
+  assert.match(text(), /performance · excluded/);
+  assert.match(text(), /<script>generated\(\)<\/script>/);
+  assert.match(text(), /Generated source preview unavailable/);
+});
+
+test('candidate loop summary shows the used budget and stop reason', () => {
+  const {root, text} = documentDouble();
+  renderResults(root, {state: 'completed', result: {candidate_loop: {
+    max_tries: 4, tries_used: 2, stop_reason: 'improvement_found'}, candidates: []}});
+  assert.match(text(), /Candidate search: 2 of 4 tries used · improvement found/);
+});
+
+test('source disclosure starts expanded and explains a failed generation without inventing code', () => {
+  const {root, text} = documentDouble();
+  renderResults(root, {state: 'completed', result: {candidates: [
+    {proposal_id: ID, state: 'excluded', reasons: ['generation_failed']}],
+  }, sources: {generated: [{proposal_id: ID, role: 'memory', state: 'excluded', files: null}]}});
+  assert.equal(root.children.find(element => element.tag === 'details').open, true);
+  assert.match(text(), /No candidate code was produced: generation failed/);
 });

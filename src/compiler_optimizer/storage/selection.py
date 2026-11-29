@@ -513,12 +513,23 @@ class SelectionStorage:
         policy = SelectionPolicy.parse(self.artifacts.get(policy_ref))
         members = json.loads(session["cohort_json"])
         baseline = self._selection_baseline(db, task_id)
+        debate = db.execute("SELECT * FROM debate_runs WHERE task_id=?", (task_id,)).fetchone()
+        loop_policy = None
+        if debate is not None:
+            debate_policy = json.loads(self.artifacts.get(self._ref(db, debate["policy_key"])))
+            if debate_policy.get("search_mode") == "until_improvement":
+                loop_policy = debate_policy
+        loop_records = []
         candidates, anchor = [], None
         for member in members:
             progress = db.execute(
                 "SELECT * FROM selection_progress WHERE task_id=? AND proposal_id=?",
                 (task_id, member["proposal_id"]),
             ).fetchone()
+            recorded = None
+            if progress is not None:
+                recorded = json.loads(self.artifacts.get(self._ref(db, progress["evidence_key"])))
+                loop_records.append(recorded)
             if progress is not None and progress["status"] in (
                 "generation_failed",
                 "assessment_failed",
@@ -532,6 +543,8 @@ class SelectionStorage:
                     "votes": {},
                     "statistics": None,
                 }
+                if loop_policy and recorded.get("attempted") is False:
+                    candidate.update(state="skipped", reasons=[recorded["reason"]])
             else:
                 candidate, identity = self._selection_candidate(db, task_id, member, len(members))
                 if progress is None:
@@ -561,7 +574,6 @@ class SelectionStorage:
                 seen.add(candidate["source_sha256"])
                 unique.append(candidate)
         pending = any(c["state"] == "pending" for c in candidates)
-        debate = db.execute("SELECT * FROM debate_runs WHERE task_id=?", (task_id,)).fetchone()
         heldout_failed = False
         if debate is not None and not provisional:
             pending = pending or debate["final_state"] != "completed"
@@ -622,6 +634,32 @@ class SelectionStorage:
             "ranking": [c["proposal_id"] for c in unique],
             "candidates": candidates,
         }
+        if loop_policy:
+            stop_reasons = {r.get("reason") for r in loop_records if r.get("attempted") is False}
+            stop_reason = next(
+                (
+                    reason
+                    for reason in (
+                        "time_budget_exhausted",
+                        "call_budget_exhausted",
+                        "baseline_invalidated",
+                        "no_actionable_progress",
+                    )
+                    if reason in stop_reasons
+                ),
+                "max_tries_reached",
+            )
+            audit["candidate_loop"] = {
+                "max_tries": loop_policy["max_rounds"],
+                "tries_used": sum(r.get("attempted", True) is not False for r in loop_records),
+                "stop_reason": "running"
+                if pending
+                else "heldout_evaluation_failed"
+                if heldout_failed
+                else "improvement_found"
+                if selected
+                else stop_reason,
+            }
         if selected is not None and selected.get("representation") == "llvm-ir-v1":
             audit["selected_representation"] = "llvm-ir-v1"
             audit["selected_ir"] = selected["ir"]

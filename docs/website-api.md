@@ -258,8 +258,17 @@ no current RPC catalog or aggregated readiness API: use W03's operator-validated
 [capability record](website-backend-baseline.md), fail closed if absent, and
 revalidate at deployment. A future
 capability RPC would be an explicit extension. No additional task progress RPC is
-required for this milestone; per-agent activity, retries and percentages are omitted
-unless later supported by task-scoped evidence. W02 adds no backend RPC fields.
+required for this milestone. Task responses now add `agent_activity` and
+`recovery_events`, derived from hash-verified task-owned RPC receipts and candidate
+evaluation records. Active polling fetches only those artifact kinds, bounded to
+1,000 records, 8 MiB and the read deadline. Completed receipts establish backend
+identities; different backend categories produce `backend: mixed`. Missing
+provenance remains unavailable, and replay is distinguished from live providers.
+These fields describe committed operations and recorded execution attempts;
+in-flight calls and a complete scheduler event stream are not exposed. Recovery
+attempts become visible when candidate evaluation evidence is published. The
+browser displays these limits rather than inferring missing activity or progress
+percentages. No backend RPC fields were added.
 
 ## AWS handoff record
 
@@ -296,3 +305,9 @@ Readiness requires compatible deployed revisions/proto/report formats, trusted T
 working authentication and network access from the web runtime, enabled execution
 and transfer, available native workers and ledger storage. Do not expose a shared
 operator token to the browser. Per-user tenancy is outside this trusted-team demo.
+
+Completed task results may include `result.candidate_loop`, with integer
+`max_tries` (1–6), `tries_used` (0 through the configured maximum), and a bounded
+`stop_reason`. The adapter validates this summary against the immutable selection
+report. Planned but unattempted loop candidates have state `skipped` and an
+explicit reason, such as `improvement_found`.

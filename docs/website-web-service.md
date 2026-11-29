@@ -24,6 +24,13 @@ bounded ZIP endpoint. Both reject cross-origin browser requests.
 At most eight HTTP operations are admitted concurrently; excess work
 receives 429 with `Retry-After: 2`.
 
+If examples and task reads return 503, the HTTP web process can still be healthy
+while the optimizer RPC, its credentials or the durable ledger are unavailable.
+Restart the local optimizer with `./project serve`, preserving the same
+`STATE_DIRECTORY` and environment used for the task, then choose Reload examples.
+Do not clear browser identities or submit a replacement task to repair an outage.
+Opening `/` shows the workspace; a saved receipt is offered as Open saved task.
+
 Configuration is exclusively server-side:
 
 - `WEB_HOST`, `WEB_PORT`: HTTP bind address and port.
@@ -114,7 +121,9 @@ earlier task may already be running. This does not delete or cancel earlier task
 Accepted submissions open `/tasks/{task_id}`. These permalinks serve the same
 workspace, work without saved browser metadata, and perform status GETs on open.
 Refresh task status retries that read. A 404 does not start another task.
-Opening `/` with an accepted saved receipt reopens that task. W06 extends the
+Opening `/` with an accepted saved receipt stays on the workspace and offers
+Open saved task or New run. Only opening `/tasks/{task_id}` resumes that task's
+status reads; the workspace does not automatically reopen/poll an old run. W06 extends the
 initial manual status read with automatic polling; W07 adds result/download controls.
 
 Assets live in `src/compiler_optimizer/web/static/` and ship in the wheel and
@@ -327,3 +336,40 @@ retained. Its original/selected source contained the uploaded marker comment.
 HTTP verification confirmed SHA-256 for the 642-byte selected-source ZIP and
 1,895,657-byte evidence bundle. The validation POST alone created no optimizer task.
 The local capability record was used; AWS and full W11 acceptance remain separate.
+
+### Backend provenance, agent activity and recovery
+
+Task responses now include `agent_activity` and `recovery_events`. The website
+reads task-owned, hash-verified agent RPC receipts and candidate evaluation
+records through the existing artifact transfer API. Active runs fetch only these
+activity documents (up to 1,000 records and 8 MiB); terminal runs use the verified
+result snapshot. No coordinator database access or raw logs are exposed.
+
+Backend provenance is derived from completed receipts, with individual identities
+shown per operation. Mixed backends are labeled `mixed`; a failed call without
+provenance stays unknown. A model-backed receipt identifies the agent backend,
+not a guarantee that that operation made an inference request (some reviews can
+reject before inference). Replay identities remain labeled replay.
+
+Agent activity lists committed operation outcomes, not calls currently in flight.
+Recovery events summarize recorded execution attempts, including ordinary
+completion, retries and failures, with worker and available start/finish times.
+These appear when candidate evaluation evidence is published; they are not a
+complete live scheduler event stream. Missing records are explicitly unavailable.
+Lease tokens, raw errors, prompts and response bodies are excluded.
+
+The **Original and selected source** disclosure also includes generated candidate
+code, grouped by proposal and role with its selection state. Rejected and
+non-compiling candidates remain inspectable when a task-owned source bundle is
+recorded. Previews require a matching registered proposal owner and, when declared, the report source digest. They are
+hash-verified, limited to 128 KiB per bundle, and rendered as text. Missing or
+unpreviewable generated source is explicitly unavailable; raw failed model replies
+are not presented as generated program source.
+
+For automatic candidate feedback loops, set `CANDIDATE_MAX_TRIES` on the
+coordinator (see [bounded search](debate.md#search-until-an-improvement-is-found)).
+Completed results include a validated `candidate_loop` summary: `tries_used`,
+`max_tries`, and `stop_reason`. The browser shows the used search budget and why
+search stopped. Reserved candidates left unused after an early improvement are
+labeled skipped rather than generation failures. Configuration changes apply to
+new submissions; reopening an existing task does not restart its search.

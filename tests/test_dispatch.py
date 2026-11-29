@@ -502,3 +502,23 @@ def test_dispatch_concurrency_is_limited_to_unshared_local_workers():
         )
     with pytest.raises(ValueError, match="DISPATCH_LEASE_SECONDS"):
         Settings.from_env("coordinator", {"DISPATCH_LEASE_SECONDS": "301"})
+
+
+def test_automatic_candidate_loop_freezes_try_limit_and_stops_after_improvement(submitted):
+    repo, runner, request = submitted
+    settings = Settings.from_env("coordinator", {"CANDIDATE_MAX_TRIES": "4"})
+    config = {**default_workflow(), "debate_policy": json.loads(settings.debate_policy_json)}
+    repo.save_submission(request, execution=config)
+    worker = dispatcher(repo, runner)
+    assert worker.run_once()
+    task = request.meta.task_id
+    report = repo.selection_report(task)[1]
+    assert report["status"] == "selected"
+    assert len(repo.list_proposals(task)) == 1
+    assert len(repo.get_selection_session(task)["members"]) == 4
+    assert repo.debate_run(task)["policy"]["max_rounds"] == 4
+    assert repo.get_execution(task)["finished"]
+    final_key = repo.debate_run(task)["final_report_key"]
+    with repo._transaction(write=False) as db:
+        final = json.loads(repo.artifacts.get(repo._ref(db, final_key)))
+    assert final["reason"] == "search_verification_only" and not final["cases"]

@@ -344,3 +344,256 @@ def test_baseline_retention_cannot_publish_a_different_registered_source(snapsho
     url = f"/api/v1/tasks/{snapshot['task_id']}"
     assert http.get(url).status_code == 502
     assert http.get(url + "/download").status_code == 502
+
+
+def test_activity_uses_verified_receipts_and_redacts_recovery_secrets(snapshot):
+    s = snapshot
+    identity = "model-v1:bedrock:us.amazon.nova-micro-v1:0"
+    receipt = {
+        "schema_version": 1,
+        "role": "performance",
+        "operation": s["proposal_id"],
+        "status": "completed",
+        "request_sha256": "a" * 64,
+        "request": {"sha256": "a" * 64},
+        "provenance": {
+            "schema_version": 1,
+            "role": "PERFORMANCE",
+            "backend": identity,
+            "request_sha256": "a" * 64,
+            "response_sha256": "b" * 64,
+        },
+    }
+    s["put"](receipt, "agent-rpc", s["proposal_id"])
+    s["put"](
+        {
+            "schema_version": 1,
+            "role": "memory",
+            "operation": s["proposal_id"],
+            "status": "failed",
+            "error": "FAILED_PRECONDITION",
+            "detail": "secret/raw-text",
+        },
+        "agent-rpc",
+        s["proposal_id"],
+    )
+    s["evaluation"]["recovery"] = {
+        "job": {"task_id": s["task_id"], "proposal_id": s["proposal_id"], "job_id": s["job_id"]},
+        "attempts": [
+            {
+                "job_id": s["job_id"],
+                "attempt": 1,
+                "status": "lease_expired",
+                "worker_id": None,
+                "started_ms": 1000,
+                "finished_ms": 2000,
+                "lease_token": "secret/raw-text",
+            }
+        ],
+    }
+    s["row"]["evaluation"] = s["put"](s["evaluation"], "candidate-evaluation", s["proposal_id"])
+    s["publish"]()
+    task = s["adapter"].get_task(s["task_id"])
+    validate("task", task)
+    assert task["backend"] == "model"
+    assert task["backend_identity"] == identity
+    assert {a["status"] for a in task["agent_activity"]} == {"completed", "failed"}
+    assert task["recovery_events"][0]["status"] == "lease_expired"
+    assert "secret/raw-text" not in json.dumps(task)
+    assert "lease_token" not in json.dumps(task)
+    s["rpc"].status.return_value = pb.OptimizationResult(status="running", stage="optimizing")
+    s["rpc"].download_activity.side_effect = lambda _id, dest: Path(
+        shutil.copytree(s["root"], dest)
+    )
+    active = s["adapter"].get_task(s["task_id"])
+    validate("task", active)
+    assert active["agent_activity"] == task["agent_activity"]
+    assert active["result"] is None
+
+
+def test_activity_rejects_mismatched_provenance_and_corruption(snapshot):
+    s = snapshot
+    ref = s["put"](
+        {
+            "schema_version": 1,
+            "role": "memory",
+            "operation": s["proposal_id"],
+            "status": "completed",
+            "request_sha256": "a" * 64,
+            "provenance": {
+                "schema_version": 1,
+                "role": "PERFORMANCE",
+                "backend": "deterministic-v1",
+            },
+        },
+        "agent-rpc",
+        s["proposal_id"],
+    )
+    s["publish"]()
+    with pytest.raises(ContractError, match="provenance mismatch"):
+        Evidence(s["root"], s["task_id"]).activity()
+    (s["root"] / "artifacts" / ref["sha256"]).write_text("{}")
+    with pytest.raises(ContractError, match="hash mismatch"):
+        Evidence(s["root"], s["task_id"]).activity()
+
+
+@pytest.mark.parametrize(
+    "identities,backend",
+    [
+        ([], "unavailable"),
+        (["model-v1:replay:test"], "replay"),
+        (["model-v1:bedrock:test", "deterministic-v1"], "mixed"),
+    ],
+)
+def test_activity_distinguishes_missing_replay_and_mixed_backends(snapshot, identities, backend):
+    s = snapshot
+    for identity in identities:
+        s["put"](
+            {
+                "schema_version": 1,
+                "role": "performance",
+                "operation": s["proposal_id"],
+                "status": "completed",
+                "request_sha256": "a" * 64,
+                "request": {"sha256": "a" * 64},
+                "provenance": {
+                    "schema_version": 1,
+                    "role": "PERFORMANCE",
+                    "backend": identity,
+                    "request_sha256": "a" * 64,
+                    "response_sha256": "b" * 64,
+                },
+            },
+            "agent-rpc",
+            s["proposal_id"],
+        )
+    s["publish"]()
+    assert Evidence(s["root"], s["task_id"]).activity()["backend"] == backend
+
+
+def test_live_activity_fetch_checks_catalog_budget_and_hashes(tmp_path):
+    from compiler_optimizer.client import OptimizerClient
+
+    client = OptimizerClient(Mock(), timeout=10)
+    task_id = str(uuid4())
+    data = b'{"schema_version": 1}'
+    ref = content_reference(data)
+    catalog = pb.TaskArtifacts(task_id=task_id)
+    catalog.artifacts.add(kind="agent-rpc", artifact=ref)
+    # Large binaries must not be fetched for activity polling.
+    catalog.artifacts.add(kind="binary", artifact=pb.ArtifactRef(size_bytes=999999999))
+    client.transfer.ListArtifacts.return_value = catalog
+    client.transfer.DownloadArtifact.return_value = [pb.ArtifactChunk(offset=0, data=data)]
+    path = client.download_activity(task_id, tmp_path / "valid")
+    assert (path / "artifacts" / ref.sha256).read_bytes() == data
+    assert client.transfer.DownloadArtifact.call_count == 1
+    catalog.task_id = str(uuid4())
+    with pytest.raises(ContractError, match="another task"):
+        client.download_activity(task_id, tmp_path / "wrong-task")
+    catalog.task_id = task_id
+    catalog.artifacts[0].artifact.size_bytes = 9 * 1024**2
+    with pytest.raises(ContractError, match="budget"):
+        client.download_activity(task_id, tmp_path / "large")
+    catalog.artifacts[0].artifact.CopyFrom(ref)
+    client.transfer.DownloadArtifact.return_value = [pb.ArtifactChunk(offset=0, data=b"corrupt")]
+    with pytest.raises(ContractError, match="hash mismatch"):
+        client.download_activity(task_id, tmp_path / "corrupt")
+
+
+def test_generated_source_includes_rejected_candidate_without_changing_selected(snapshot):
+    s = snapshot
+    s["row"]["role"] = "performance"
+    s["publish"]()
+    task = s["adapter"].get_task(s["task_id"])
+    validate("task", task)
+    generated = task["sources"]["generated"][0]
+    assert generated["proposal_id"] == s["proposal_id"]
+    assert generated["role"] == "performance"
+    assert generated["state"] == "excluded"
+    assert "<script>test</script>" in generated["files"][0]["text"]
+    assert task["sources"]["original"] == task["sources"]["selected"]
+    assert generated["files"] != task["sources"]["selected"]
+
+
+def test_generated_source_cannot_preview_another_proposals_artifact(snapshot):
+    s = snapshot
+    s["row"]["proposal_id"] = str(uuid4())
+    s["publish"]()
+    sources = Evidence(s["root"], s["task_id"]).sources(candidates=[s["row"]])
+    assert sources["generated"][0]["files"] is None
+    failed = {"proposal_id": str(uuid4()), "state": "excluded", "role": "memory"}
+    sources = Evidence(s["root"], s["task_id"]).sources(candidates=[failed])
+    assert sources["generated"][0]["files"] is None
+
+
+def test_candidate_loop_summary_is_allowlisted_and_bounded(snapshot):
+    s = snapshot
+    s["report"]["candidate_loop"] = {
+        "max_tries": 3,
+        "tries_used": 3,
+        "stop_reason": "max_tries_reached",
+        "raw": "secret",
+    }
+    s["publish"]()
+    task = s["adapter"].get_task(s["task_id"])
+    validate("task", task)
+    assert task["result"]["candidate_loop"] == {
+        "max_tries": 3,
+        "tries_used": 3,
+        "stop_reason": "max_tries_reached",
+    }
+    s["report"]["candidate_loop"]["tries_used"] = 4
+    s["publish"]()
+    from compiler_optimizer.web.adapter import APIError
+
+    with pytest.raises(APIError):
+        s["adapter"].get_task(s["task_id"])
+
+
+def test_generated_source_uses_registered_proposal_owner_when_report_omits_digest(snapshot):
+    s = snapshot
+    del s["row"]["source_sha256"]
+    sources = Evidence(s["root"], s["task_id"]).sources(candidates=[s["row"]])
+    assert "<script>test</script>" in sources["generated"][0]["files"][0]["text"]
+
+
+def test_completed_memory_benchmark_accepts_valid_version_two_plan(snapshot):
+    from compiler_optimizer.shared.benchmarking import BenchmarkPlan
+
+    s = snapshot
+    s["benchmark"]["plan"] = s["put"](
+        json.loads(BenchmarkPlan(schema_version=2, objective="memory", repetitions=7).encode())
+    )
+    s["raw"]["cases"]["mixed"]["pairs"] = [s["raw"]["cases"]["mixed"]["pairs"][0]] * 7
+    s["benchmark"]["raw"] = s["put"](s["raw"])
+    s["row"]["benchmark_report"] = s["put"](s["benchmark"])
+    s["row"]["role"] = "memory"
+    s["publish"]()
+    task = s["adapter"].get_task(s["task_id"])
+    validate("task", task)
+    assert task["state"] == "completed"
+    assert task["result"]["candidates"][0]["measurements"][0]["peak_memory"]["repetitions"] == 7
+
+
+@pytest.mark.parametrize(
+    "plan",
+    [
+        {"schema_version": 3, "repetitions": 7},
+        {"schema_version": 2, "repetitions": 7, "objective": "memory"},
+    ],
+)
+def test_unknown_or_incomplete_benchmark_plans_still_fail_closed(snapshot, plan):
+    s = snapshot
+    s["benchmark"]["plan"] = s["put"](plan)
+    s["row"]["benchmark_report"] = s["put"](s["benchmark"])
+    s["publish"]()
+    with pytest.raises((ValueError, ContractError)):
+        s["adapter"].get_task(s["task_id"])
+
+
+def test_version_two_is_not_accepted_for_unrelated_evidence(snapshot):
+    s = snapshot
+    ref = s["put"]({"schema_version": 2, "task_id": s["task_id"]})
+    s["publish"]()
+    with pytest.raises(ValueError, match="unsupported evidence version"):
+        Evidence(s["root"], s["task_id"]).read(ref)

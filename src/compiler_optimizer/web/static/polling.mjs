@@ -131,7 +131,7 @@ export class TaskPoller {
     const generation = ++this.generation;
     const controller = new AbortController(); this.controller = controller;
     this.requestTimer = this.setTimer(() => controller.abort(), 15000);
-    this.emit({inFlight: true, nextReadAt: null,
+    this.emit({inFlight: true,
       connection: ['paused', 'timed_out', 'not_found', 'error', 'stopped'].includes(this.state.connection) ?
         'connecting' : this.state.connection});
     let delay = null;

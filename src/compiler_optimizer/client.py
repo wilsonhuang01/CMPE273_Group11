@@ -168,14 +168,14 @@ class OptimizerClient:
                 raise TimeoutError("task is still running; poll status using the same task ID")
             time.sleep(min(1, max(0, deadline - time.monotonic())))
 
-    def fetch(self, task_id, ref, destination):
+    def fetch(self, task_id, ref, destination, *, timeout=None):
         validate_task_id(task_id)
         validate_reference(ref)
         size, digest = 0, hashlib.sha256()
         with Path(destination).open("xb") as output:
             for chunk in self.transfer.DownloadArtifact(
                 pb.ArtifactRequest(task_id=task_id, artifact=ref),
-                timeout=self.timeout,
+                timeout=self.timeout if timeout is None else timeout,
                 metadata=self.metadata,
             ):
                 require(
@@ -189,6 +189,33 @@ class OptimizerClient:
         require(
             size == ref.size_bytes and digest.hexdigest() == ref.sha256, "download hash mismatch"
         )
+
+    def download_activity(self, task_id, destination):
+        """Read committed activity during execution without downloading source or binaries."""
+        validate_task_id(task_id)
+        deadline = time.monotonic() + self.timeout
+        catalog = self.transfer.ListArtifacts(
+            pb.OptimizationQuery(task_id=task_id), timeout=self.timeout, metadata=self.metadata
+        )
+        require(catalog.task_id == task_id, "activity catalog belongs to another task")
+        require(len(catalog.artifacts) <= MAX_TASK_ARTIFACTS, "activity catalog too large")
+        rows = [r for r in catalog.artifacts if r.kind in {"agent-rpc", "candidate-evaluation"}]
+        require(len(rows) <= 1000, "activity record limit exceeded")
+        refs = {}
+        for row in rows:
+            validate_reference(row.artifact)
+            prior = refs.setdefault(row.artifact.sha256, row.artifact)
+            require(prior == row.artifact, "conflicting activity metadata")
+        require(sum(r.size_bytes for r in refs.values()) <= 8 * 1024**2, "activity budget exceeded")
+        output = Path(destination)
+        (output / "artifacts").mkdir(parents=True)
+        for digest, ref in refs.items():
+            remaining = deadline - time.monotonic()
+            require(remaining > 0, "activity read deadline exceeded")
+            self.fetch(task_id, ref, output / "artifacts" / digest, timeout=remaining)
+        selected = pb.TaskArtifacts(task_id=task_id, artifacts=rows)
+        (output / "artifacts.json").write_text(json.dumps(message_json(selected)))
+        return output
 
     def download(self, task_id, destination, *, maximum_bytes=512 * 1024**2):
         """Verify a complete terminal-task snapshot before publishing a fresh output directory."""

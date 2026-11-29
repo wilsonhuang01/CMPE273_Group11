@@ -372,17 +372,32 @@ class Adapter:
             state = "rejected"
         normalized = None
         source = False
-        sources = {"original": None, "selected": None}
+        sources = {"original": None, "selected": None, "generated": []}
         execution_mode = "unavailable"
         measurements = []
+        activity = {
+            "backend": "unavailable",
+            "backend_identity": None,
+            "agent_activity": [],
+            "recovery_events": [],
+        }
         terminal = state in {"completed", "failed", "rejected"}
+        if not terminal:
+            with tempfile.TemporaryDirectory(prefix="optimizer-activity-") as temp:
+                with self.client(10) as client:
+                    directory = client.download_activity(task_id, Path(temp) / "activity")
+                activity = Evidence(directory, task_id).activity()
         if terminal:
             # Verify the complete registered snapshot before advertising downloads or results.
             with self.snapshot(task_id) as (directory, snapshot, report):
                 evidence = Evidence(directory, task_id)
                 source = (directory / "selected-source.zip").is_file()
-                sources = evidence.sources(snapshot.get("selected_source", {}).get("bundle"))
                 proposals = evidence.candidates(report) if state == "completed" else []
+                sources = evidence.sources(
+                    snapshot.get("selected_source", {}).get("bundle"),
+                    report.get("candidates", []) if state == "completed" else [],
+                )
+                activity = evidence.activity()
             if result.status == "failed":
                 reason = label(report.get("reason", "task_failed"))
                 state = "rejected" if reason == "baseline_rejected" else "failed"
@@ -446,6 +461,29 @@ class Adapter:
                     "performance_qualified": primary.get("performance_qualified"),
                     "context": primary.get("context", EMPTY_CONTEXT),
                 }
+                if "candidate_loop" in report:
+                    loop = report["candidate_loop"]
+                    if (
+                        not isinstance(loop, dict)
+                        or type(loop.get("max_tries")) is not int
+                        or type(loop.get("tries_used")) is not int
+                        or not 1 <= loop["max_tries"] <= 6
+                        or not 0 <= loop["tries_used"] <= loop["max_tries"]
+                        or loop.get("stop_reason")
+                        not in {
+                            "improvement_found",
+                            "max_tries_reached",
+                            "time_budget_exhausted",
+                            "call_budget_exhausted",
+                            "baseline_invalidated",
+                            "no_actionable_progress",
+                            "heldout_evaluation_failed",
+                        }
+                    ):
+                        raise APIError(502, "incompatible_backend")
+                    normalized["candidate_loop"] = {
+                        key: loop[key] for key in ("max_tries", "tries_used", "stop_reason")
+                    }
         metadata = json.loads(row[0]) if row else {}
         targets = {m["target"] for m in measurements if m["target"]}
         if len(targets) > 1:
@@ -467,8 +505,7 @@ class Adapter:
             in {"queued", "baseline", "optimizing", "collecting_candidates", "completed", "failed"}
             else None,
             "reason": (reason or "task_failed") if state in {"failed", "rejected"} else reason,
-            "backend": "unavailable",
-            "backend_identity": None,
+            **activity,
             "execution_mode": execution_mode,
             "result": normalized,
             "sources": sources,

@@ -26,7 +26,7 @@
         <dt>Backend stage</dt><dd id="task-stage">Stage detail unavailable</dd>
         <dt>Failure reason</dt><dd id="task-reason">No terminal failure reported</dd>
         <dt>Last successful status read</dt><dd id="last-read">No successful status read yet</dd>
-        <dt>Agent activity and recovery events</dt><dd>Unavailable in the current task API</dd>
+        <dt>Agent activity and recovery events</dt><dd id="task-activity">Waiting for recorded evidence</dd>
       </dl>
       <p id="next-read" class="muted"></p>
       <button id="refresh-task" type="button" class="secondary">Refresh task status</button>
@@ -71,6 +71,7 @@
         <section id="saved-request" class="saved" hidden aria-labelledby="saved-title">
           <h3 id="saved-title">Saved submission</h3><p id="saved-detail"></p>
           <p class="identity" id="request-id"></p>
+          <a id="saved-task-link" hidden>Open saved task</a>
           <button id="retry" type="button" hidden>Retry same submission</button>
         </section>
         <button id="new-run" class="secondary" type="button" hidden>New run</button>

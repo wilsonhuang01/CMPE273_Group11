@@ -44,6 +44,8 @@ pre { margin: 0 0 1.2rem; overflow: auto; padding: 1.25rem; background: #122536;
 .task-panel { margin: 1.5rem 0; }
 .task-panel.stale { border-color: #b85006; }
 .task-details dd { font-weight: 500; }
+#last-read, #next-read { font-variant-numeric: tabular-nums; }
+#next-read { min-block-size: 1.6em; }
 .result-panel { border-top: 1px solid #ccd8e2; margin-top: 1.5rem; padding-top: 1rem; }
 .result-panel h4 { font-size: 1.1rem; margin-top: 1.5rem; }
 .result-panel h5 { font-size: 1rem; margin: 1.2rem 0 .6rem; }
