@@ -161,7 +161,8 @@ jobs:
 
   compose:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    # Includes three compiler builds, the integration suite, and domain/tool checks.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
