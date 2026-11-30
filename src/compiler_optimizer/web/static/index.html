@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Test C code optimizations and compare verified results.">
+  <title>Compiler optimizer</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/static/style.css">
+  <script type="module" src="/static/app.mjs"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to workspace</a>
+  <header class="masthead"><a href="/" class="brand">Compiler optimizer</a><span>C17 · Native CPU execution</span></header>
+  <main id="main">
+    <div class="intro">
+      <div><p class="eyebrow">Code optimization workspace</p><h1>Optimize. Verify. Compare.</h1>
+      <p>Try changes to your C program. Keep the original unless a candidate passes verification and demonstrates a reliable improvement.</p></div>
+      <button id="new-run" class="secondary" type="button" hidden>New run</button>
+    </div>
+    <div id="notice" class="notice" role="status" aria-live="polite" aria-atomic="true">Loading examples…</div>
+    <noscript><p class="notice">Enable JavaScript to use this workspace.</p></noscript>
+    <section id="task" class="panel task-panel" hidden aria-labelledby="task-title">
+      <div class="task-heading">
+        <div><p class="eyebrow">Run overview</p><h2 id="task-title" tabindex="-1">Current task</h2></div>
+        <div class="task-actions"><button id="refresh-task" type="button" class="secondary">Refresh status</button>
+        <button id="stop-task" class="danger" type="button" disabled>Cancel task</button></div>
+      </div>
+      <p id="task-status" class="status-banner" role="status" aria-live="polite">Loading task status…</p>
+      <div class="progress-grid">
+        <div><span class="field-label">Current step</span><p id="task-stage">Waiting for status</p></div>
+        <div><span class="field-label">Recorded activity</span><p id="task-activity">Waiting for activity</p></div>
+      </div>
+      <p id="stop-status" role="status" aria-live="polite"></p>
+      <details class="connection-details">
+        <summary>Task and connection details</summary>
+        <p id="task-id" class="identity"></p><a id="permalink">Open task link</a>
+        <p id="connection-status" role="status" aria-live="polite">Connecting…</p>
+        <dl class="task-details"><dt>Last updated</dt><dd id="last-read">Not updated yet</dd>
+          <dt>Task status detail</dt><dd id="task-reason">Waiting for status</dd></dl>
+        <p id="next-read" class="muted"></p>
+        <p class="muted">Status refreshes automatically while this page is active. Closing the page does not cancel the task.</p>
+      </details>
+      <section class="result-panel" aria-labelledby="result-title">
+        <h3 id="result-title">Results</h3>
+        <div id="result-details"><p>Results will appear here when the task finishes.</p></div>
+        <section class="downloads" aria-label="Download results">
+          <h4>Downloads</h4>
+          <div class="download-actions">
+            <button id="download-source" class="secondary" type="button" disabled>Download result code</button>
+            <button id="download-bundle" class="secondary" type="button" disabled>Download reports and logs</button>
+          </div>
+          <p id="download-availability" class="muted">Available after the task finishes.</p>
+          <p id="download-status" role="status" aria-live="polite"></p>
+        </section>
+      </section>
+    </section>
+    <div id="workspace" class="workspace">
+      <section class="panel setup" aria-labelledby="setup-title">
+        <p class="eyebrow">1 · Choose code</p><h2 id="setup-title">Set up a run</h2>
+        <label for="example">Example program</label>
+        <select id="example" disabled><option>Loading examples…</option></select>
+        <p id="description" class="muted">Choose an example to see its source.</p>
+        <button id="reload-catalog" class="text-button" type="button">Reload examples</button>
+        <section class="upload-section" aria-labelledby="package-title">
+          <h3 id="package-title">Use your own code</h3>
+          <p>Upload a C17 optimizer package, then select Run uploaded package.</p>
+          <details class="package-help"><summary>Required ZIP format</summary>
+            <p>Include submission.json, source files and test fixtures. Use uncompressed ZIP entries (ZIP_STORED) and regular files only. Limit: 100 files, 10 MiB extracted, 12 MiB ZIP.</p>
+          </details>
+          <label for="package-file">Package ZIP</label>
+          <input id="package-file" type="file" accept=".zip,application/zip">
+          <button id="upload-package" type="button" class="secondary" disabled>Validate package</button>
+          <p id="package-status" role="status" aria-live="polite">No package uploaded.</p>
+          <button id="retry-package" type="button" class="secondary" hidden>Retry package upload</button>
+          <button id="use-example" type="button" class="secondary" hidden>Remove upload</button>
+        </section>
+        <form id="submission-form" class="run-section">
+          <p class="eyebrow">2 · Run optimization</p>
+          <label for="strictness">Acceptance strictness</label>
+          <select id="strictness" aria-describedby="strictness-description">
+            <option value="strict">Strict — lower variability and stronger evidence</option>
+            <option value="balanced" selected>Balanced — current acceptance settings</option>
+            <option value="relaxed">Relaxed — tolerate more noise and smaller gains</option>
+            <option value="custom">Custom — enter your own criteria</option>
+          </select>
+          <p id="strictness-description" class="muted">Balances measurement stability with meaningful improvements for everyday runs. Correctness and required reviews always apply.</p>
+          <section class="policy-guide" aria-labelledby="policy-guide-title">
+            <h3 id="policy-guide-title">Policy explanations and criteria</h3>
+            <p class="muted">The selected policy opens below. Expand another to compare its criteria.</p>
+            <details id="policy-strict" class="policy-card">
+              <summary>Strict · Strongest evidence</summary>
+              <p>Use when you prefer to keep the original unless measurements are especially stable and the improvement is substantial. Useful for conservative comparisons on a quiet worker.</p>
+              <dl class="policy-criteria">
+                <dt>Maximum measurement variability</dt><dd>10%</dd>
+                <dt>Minimum gain in the agent’s objective</dt><dd>Greater than 10%</dd>
+                <dt>Maximum memory regression</dt><dd>2%</dd>
+                <dt>Maximum runtime regression for memory-focused proposals</dt><dd>2%</dd>
+                <dt>Minimum median runtime of each program</dt><dd>0.5 ms</dd>
+                <dt>Significance level before comparison adjustments</dt><dd>2.5%</dd>
+                <dt>Minimum combined weighted gain</dt><dd>Greater than 2%</dd>
+              </dl>
+            </details>
+            <details id="policy-balanced" class="policy-card" open>
+              <summary>Balanced · Default</summary>
+              <p>Use for everyday runs. It allows moderate variation while requiring a meaningful gain and statistical evidence. A large speedup can still be rejected if variability exceeds the policy limit.</p>
+              <dl class="policy-criteria">
+                <dt>Maximum measurement variability</dt><dd>15%</dd>
+                <dt>Minimum gain in the agent’s objective</dt><dd>Greater than 5%</dd>
+                <dt>Maximum memory regression</dt><dd>5%</dd>
+                <dt>Maximum runtime regression for memory-focused proposals</dt><dd>5%</dd>
+                <dt>Minimum median runtime of each program</dt><dd>0.5 ms</dd>
+                <dt>Significance level before comparison adjustments</dt><dd>5%</dd>
+                <dt>Minimum combined weighted gain</dt><dd>Greater than 1%</dd>
+              </dl>
+            </details>
+            <details id="policy-relaxed" class="policy-card">
+              <summary>Relaxed · More tolerant</summary>
+              <p>Use for exploratory runs or short programs with noisier timings. It tolerates more variation and smaller gains, making candidates more likely to qualify. It accepts weaker statistical evidence, so an apparent gain is less certain to repeat.</p>
+              <dl class="policy-criteria">
+                <dt>Maximum measurement variability</dt><dd>30%</dd>
+                <dt>Minimum gain in the agent’s objective</dt><dd>Greater than 3%</dd>
+                <dt>Maximum memory regression</dt><dd>10%</dd>
+                <dt>Maximum runtime regression for memory-focused proposals</dt><dd>10%</dd>
+                <dt>Minimum median runtime of each program</dt><dd>0.5 ms</dd>
+                <dt>Significance level before comparison adjustments</dt><dd>10%</dd>
+                <dt>Minimum combined weighted gain</dt><dd>Greater than 0.5%</dd>
+              </dl>
+            </details>
+            <details id="policy-custom" class="policy-card" hidden>
+              <summary>Custom · Your criteria</summary>
+              <p>Choose acceptance thresholds for this run. Higher variability and regression allowances, lower gain thresholds, and higher significance levels generally make acceptance easier. Correctness and required reviews remain mandatory.</p>
+              <p>Use plain decimal numbers with at most six decimal places. Enter percentages as percentages and runtime in milliseconds. Expressions, scientific notation, separators, and unit symbols are not accepted.</p>
+              <fieldset id="custom-policy-fields" disabled>
+                <legend>Custom acceptance criteria</legend>
+                <label for="custom-variability_percent">Maximum measurement variability (%)</label>
+                <input id="custom-variability_percent" type="text" inputmode="decimal" maxlength="16" value="15" required aria-describedby="range-variability_percent custom-policy-error" autocomplete="off" spellcheck="false">
+                <small id="range-variability_percent" class="muted">Allowed range: 0–100.</small>
+                <label for="custom-minimum_gain_percent">Minimum gain in the agent’s objective (%)</label>
+                <input id="custom-minimum_gain_percent" type="text" inputmode="decimal" maxlength="16" value="5" required aria-describedby="range-minimum_gain_percent custom-policy-error" autocomplete="off" spellcheck="false">
+                <small id="range-minimum_gain_percent" class="muted">Allowed range: 0.01–99.</small>
+                <label for="custom-memory_regression_percent">Maximum memory regression (%)</label>
+                <input id="custom-memory_regression_percent" type="text" inputmode="decimal" maxlength="16" value="5" required aria-describedby="range-memory_regression_percent custom-policy-error" autocomplete="off" spellcheck="false">
+                <small id="range-memory_regression_percent" class="muted">Allowed range: 0–100.</small>
+                <label for="custom-runtime_regression_percent">Maximum runtime regression for memory-focused proposals (%)</label>
+                <input id="custom-runtime_regression_percent" type="text" inputmode="decimal" maxlength="16" value="5" required aria-describedby="range-runtime_regression_percent custom-policy-error" autocomplete="off" spellcheck="false">
+                <small id="range-runtime_regression_percent" class="muted">Allowed range: 0–100.</small>
+                <label for="custom-minimum_runtime_ms">Minimum median runtime of each program (ms)</label>
+                <input id="custom-minimum_runtime_ms" type="text" inputmode="decimal" maxlength="16" value="0.5" required aria-describedby="range-minimum_runtime_ms custom-policy-error" autocomplete="off" spellcheck="false">
+                <small id="range-minimum_runtime_ms" class="muted">Allowed range: 0.001–10,000.</small>
+                <label for="custom-significance_percent">Significance level before comparison adjustments (%)</label>
+                <input id="custom-significance_percent" type="text" inputmode="decimal" maxlength="16" value="5" required aria-describedby="range-significance_percent custom-policy-error" autocomplete="off" spellcheck="false">
+                <small id="range-significance_percent" class="muted">Allowed range: 0.0001–10.</small>
+                <label for="custom-weighted_gain_percent">Minimum combined weighted gain (%)</label>
+                <input id="custom-weighted_gain_percent" type="text" inputmode="decimal" maxlength="16" value="1" required aria-describedby="range-weighted_gain_percent custom-policy-error" autocomplete="off" spellcheck="false">
+                <small id="range-weighted_gain_percent" class="muted">Allowed range: 0–99.</small>
+              </fieldset>
+              <p id="custom-policy-error" class="policy-error" role="alert" hidden></p>
+            </details>
+            <details class="policy-terms">
+              <summary>What the criteria mean</summary>
+              <dl>
+                <dt>Measurement variability</dt><dd>Typical distance from the median, divided by the median (MAD / median). This is not the difference between the fastest and slowest run. Runtime variability is checked for both programs; memory-focused proposals also check memory variability.</dd>
+                <dt>Gain in the agent’s objective</dt><dd>Runtime reduction for performance and architecture proposals; memory reduction for memory-focused proposals. Paired measurements must support a gain above the threshold. A faster median alone is insufficient.</dd>
+                <dt>Regression allowances</dt><dd>The allowed increase in memory, checked for both median and peak measurements. Memory-focused proposals also have a runtime regression limit. These allowances do not guarantee acceptance: combined gains must still pass selection.</dd>
+                <dt>Minimum median runtime</dt><dd>Both the original and candidate must run long enough to measure. The minimum is also at least 100 clock ticks, regardless of preset.</dd>
+                <dt>Significance level</dt><dd>A smaller level requires stronger statistical evidence. The benchmark and final selection adjust this level for multiple workload and candidate comparisons. This is not the probability that an individual candidate is correct.</dd>
+                <dt>Combined weighted gain</dt><dd>Final selection combines runtime and memory improvements. Default weights are 70% runtime and 30% memory; operator settings can change them. The combined gain must exceed the policy threshold with statistical support.</dd>
+              </dl>
+            </details>
+            <p class="policy-fixed">Every benchmark workload must pass. All policies retain correctness and sanitizer checks, required reviewer approval, native execution, artifact integrity, and execution limits. A more relaxed preset never guarantees selection.</p>
+            <p class="muted">Preset thresholds and custom values are fixed when you submit. Choose New run to change it; saved runs keep their original criteria.</p>
+          </section>
+          <dl class="capabilities">
+            <dt>Execution target</dt><dd id="target">Checking target…</dd>
+            <dt>Agent backend</dt><dd id="backend">Not recorded</dd>
+            <dt>Performance evidence</dt><dd id="qualification">No run measurements yet</dd>
+          </dl>
+          <p id="availability">Checking availability…</p>
+          <button id="run" type="submit" disabled>Run example</button>
+        </form>
+        <section id="saved-request" class="saved" hidden aria-labelledby="saved-title">
+          <h3 id="saved-title">Previous submission</h3><p id="saved-detail"></p>
+          <p class="identity" id="request-id"></p>
+          <a id="saved-task-link" hidden>Open saved task</a>
+          <button id="retry" type="button" hidden>Retry submission</button>
+        </section>
+      </section>
+      <section class="panel source-panel" aria-labelledby="source-title">
+        <div class="panel-heading"><h2 id="source-title">Code preview</h2><span>Read only</span></div>
+        <div id="sources"><p class="muted">Choose an example or upload a package to preview its source.</p></div>
+      </section>
+    </div>
+    <footer>Verification checks the supplied test inputs. A completed run may keep the original code.</footer>
+  </main>
+</body>
+</html>

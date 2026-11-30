@@ -13,6 +13,8 @@ class DebateStorage:
         policy = DebatePolicy.parse(self.artifacts.get(policy_ref))
         require(len(members) % policy.max_rounds == 0, "invalid debate slot count")
         width = len(members) // policy.max_rounds
+        iterative = policy.search_mode == "until_improvement"
+        require(not iterative or width == 1, "loop requires one candidate per try")
         now = int(time.time() * 1000)
         self._artifact(db, task_id, policy_ref, "debate-policy")
         db.execute(
@@ -22,7 +24,7 @@ class DebateStorage:
         for i, member in enumerate(members):
             parent = members[i - width]["proposal_id"] if i >= width else None
             require(
-                i < width or member["role"] == members[i - width]["role"],
+                iterative or i < width or member["role"] == members[i - width]["role"],
                 "revision must retain its generator role",
             )
             db.execute(
@@ -104,7 +106,24 @@ class DebateStorage:
             )
             from compiler_optimizer.shared.v1 import contracts_pb2 as pb
 
-            parent = self._load(db, "proposals", pb.Proposal, "proposal_id", slot["parent_id"])
+            run = db.execute(
+                "SELECT policy_key FROM debate_runs WHERE task_id=?", (task_id,)
+            ).fetchone()
+            policy = DebatePolicy.parse(self.artifacts.get(self._ref(db, run[0])))
+            exists = db.execute(
+                "SELECT 1 FROM proposals WHERE proposal_id=?", (slot["parent_id"],)
+            ).fetchone()
+            parent = self._load(
+                db,
+                "proposals" if exists else "requests",
+                pb.Proposal if exists else pb.OptimizationRequest,
+                "proposal_id",
+                slot["parent_id"],
+            )
+            require(
+                exists is not None or policy.search_mode == "until_improvement",
+                "revision requires a generated parent",
+            )
             require(
                 parent.meta.task_id == task_id
                 and context["parent_source_sha256"] == parent.source.bundle.sha256,

@@ -18,6 +18,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+web = ["fastapi>=0.115,<1", "uvicorn>=0.34,<1"]
 # Live model calls through Amazon Bedrock (action G). Replay/deterministic modes do not need it.
 bedrock = ["boto3>=1.35,<2"]
 # AWS environment provisioning (action Q): `./project infra`. Terraform is installed separately.
@@ -25,6 +26,7 @@ aws = ["boto3>=1.35,<2"]
 # Shared coordinator state on PostgreSQL/Amazon RDS (action R). SQLite needs nothing extra.
 postgres = ["psycopg[binary]>=3.2,<4"]
 dev = [
+    "httpx>=0.28,<1",
     "build>=1.2,<2",
     "clang-format>=18,<19",
     "cmake>=3.25,<5",
@@ -39,6 +41,7 @@ where = ["src"]
 [tool.setuptools.package-data]
 "compiler_optimizer.shared.v1" = ["*.proto", "*.json", "*.pyi"]
 "compiler_optimizer.storage" = ["*.sql"]
+"compiler_optimizer.web" = ["static/*.html", "static/*.css", "static/*.mjs"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

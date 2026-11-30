@@ -21,13 +21,21 @@ class DebatePolicy:
     max_agent_calls: int = 32
     max_seconds: int = 1800
     heldout_cases: tuple = ()
+    search_mode: str = "revision"
 
     @classmethod
     def parse(cls, data):
         if isinstance(data, bytes | str):
             require(len(data) <= 131072, "debate policy exceeds 128 KiB")
             data = json.loads(data, object_pairs_hook=unique)
-        require(isinstance(data, dict) and set(data) == set(asdict(cls())), "invalid debate policy")
+        require(isinstance(data, dict), "invalid debate policy")
+        data = {"search_mode": "revision", **data}
+        require(set(data) == set(asdict(cls())), "invalid debate policy")
+        require(
+            isinstance(data["search_mode"], str)
+            and data["search_mode"] in {"revision", "until_improvement"},
+            "invalid search mode",
+        )
         for key, low, high in (
             ("schema_version", 1, 1),
             ("max_rounds", 1, 6),
@@ -37,7 +45,8 @@ class DebatePolicy:
             require(type(data[key]) is int and low <= data[key] <= high, "invalid debate " + key)
         cases = data["heldout_cases"]
         require(
-            isinstance(cases, (list, tuple)) and 1 <= len(cases) <= 32,
+            isinstance(cases, (list, tuple))
+            and (0 if data["search_mode"] == "until_improvement" else 1) <= len(cases) <= 32,
             "debate requires 1–32 held-out final cases",
         )
         for case in cases:

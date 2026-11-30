@@ -1,8 +1,9 @@
 # Local website demo specification (W01)
 
 Defined November 27, 2026. This specifies the first local website milestone;
-the browser UI and Python API are planned in
-[W04–W11](../backlog/website-demo.html). The [W02 API contract](website-api.md)
+the Python API, browser intake, task polling and verified result views are implemented in
+[W04–W08](website-web-service.md), including bounded C17 package uploads. Packaging
+and full local acceptance remain in [W09–W11](../backlog/website-demo.html). The [W02 API contract](website-api.md)
 defines schemas, fixtures and the AWS handoff record. It does not record a successful live
 website run. The [W03 backend baseline](website-backend-baseline.md) records
 a live RPC submission, verified downloads and capability limits.
@@ -19,14 +20,15 @@ adds the coordinator's frozen checks. Only `mixed` is a manifest benchmark input
 No second example or C++ demo is required for this milestone, although the
 backend supports a bounded C17/C++17 subset.
 
-Use plain HTML/CSS/JavaScript in `web/` and a Python FastAPI adapter in
+Use buildless HTML/CSS/JavaScript, packaged under `src/compiler_optimizer/web/static/`,
+and a Python FastAPI adapter in
 `src/compiler_optimizer/web/`. Serve assets and the browser API from one origin.
 The adapter uses the existing `OptimizerClient` and task-scoped transfer RPCs;
 the coordinator owns execution, recovery and selection. The local endpoint is
 `127.0.0.1:50052` (`./project serve`), as described in
 [automatic execution](automatic-execution.md). Compose port 50051 is intake-only
 by default. The adapter never reads coordinator SQLite/CAS directories or invokes
-the compiler directly. These web directories and commands remain future work.
+the compiler directly. Run the API and browser workspace with `./project web`.
 
 Offer only the deployment's available **native Linux CPU** target: `linux-aarch64`
 on an ARM64 Docker engine or `linux-x86_64` on an x86-64 engine, after backend
@@ -50,7 +52,8 @@ credentials. All modes retain the same verification and selection gates; see
 1. **Choose and preview.** Select the bundled example, read its description and
    source, inspect target/backend capability information, and activate Run.
    Show loading, ready, empty/unavailable catalog and backend-unavailable states.
-   Do not accept source edits, arbitrary paths or package uploads.
+   Do not accept source edits or arbitrary paths. W08 adds a separate bounded C17
+   ZIP validation/upload flow before submission; bundled examples remain available.
 2. **Submit.** Persist a stable request identity before sending. Disable duplicate
    clicks while pending. An accepted receipt leads to a task permalink displaying
    the task ID. An uncertain receipt offers reconciliation using the same identity;
@@ -118,7 +121,7 @@ original satisfies the successful journey. W03 records backend readiness; W11
 validates the browser journey, including disconnection, rejection, failure,
 baseline retention and unavailable measurements.
 
-Package upload is optional W08 work. Arbitrary/general C/C++ optimization, source
+The optional W08 bounded C17 package upload is implemented. Arbitrary/general C/C++ optimization, source
 editing, custom compiler flags, real GPU execution, emulated performance claims,
 RISC-V/CUDA/LLVM/MLIR browser workflows, cancellation controls, live model setup,
 multi-user tenancy and AWS deployment are outside this initial journey. Existing

@@ -2,6 +2,98 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Browser API v1 messages",
   "$defs": {
+    "package_submission": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "request_id": {
+          "$ref": "#/$defs/submission/properties/request_id"
+        },
+        "package_reference": {
+          "$ref": "#/$defs/submission/properties/request_id"
+        },
+        "package_sha256": {
+          "$ref": "#/$defs/submission/properties/example_sha256"
+        },
+        "target": {
+          "$ref": "#/$defs/submission/properties/target"
+        },
+        "strictness_policy": {
+          "$ref": "#/$defs/strictness_policy"
+        },
+        "strictness_criteria": {
+          "$ref": "#/$defs/custom_criteria"
+        }
+      },
+      "required": [
+        "schema_version",
+        "request_id",
+        "package_reference",
+        "package_sha256",
+        "target"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "strictness_policy"
+            ],
+            "properties": {
+              "strictness_policy": {
+                "const": "custom"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "strictness_criteria"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "strictness_criteria"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "package_receipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "package_reference": {
+          "$ref": "#/$defs/submission/properties/request_id"
+        },
+        "package_sha256": {
+          "$ref": "#/$defs/submission/properties/example_sha256"
+        },
+        "target": {
+          "$ref": "#/$defs/submission/properties/target"
+        },
+        "language": {
+          "const": "c17"
+        },
+        "sources": {
+          "$ref": "#/$defs/example/properties/sources"
+        }
+      },
+      "required": [
+        "schema_version",
+        "package_reference",
+        "package_sha256",
+        "target",
+        "language",
+        "sources"
+      ]
+    },
     "submission": {
       "type": "object",
       "additionalProperties": false,
@@ -14,7 +106,7 @@
           "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
         },
         "example_id": {
-          "const": "sum-array"
+          "enum": ["sum-array", "dot-product", "array-stats", "matrix-multiply", "prefix-sum", "histogram", "insertion-sort", "linear-search", "convolution", "sum-array-slow", "prefix-sum-slow", "distinct-count-slow", "inversion-count-slow"]
         },
         "example_sha256": {
           "type": "string",
@@ -25,6 +117,12 @@
             "linux-aarch64",
             "linux-x86_64"
           ]
+        },
+        "strictness_policy": {
+          "$ref": "#/$defs/strictness_policy"
+        },
+        "strictness_criteria": {
+          "$ref": "#/$defs/custom_criteria"
         }
       },
       "required": [
@@ -33,6 +131,32 @@
         "example_id",
         "example_sha256",
         "target"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "strictness_policy"
+            ],
+            "properties": {
+              "strictness_policy": {
+                "const": "custom"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "strictness_criteria"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "strictness_criteria"
+              ]
+            }
+          }
+        }
       ]
     },
     "receipt": {
@@ -145,7 +269,8 @@
         "unit": {
           "enum": [
             "ms",
-            "KiB"
+            "KiB",
+            "%"
           ]
         },
         "repetitions": {
@@ -179,10 +304,131 @@
         "uncertainty"
       ]
     },
+    "source_preview": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "maxItems": 100,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "text"
+        ]
+      }
+    },
+    "measurement": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "workload": {
+          "type": "string",
+          "minLength": 1
+        },
+        "target": {
+          "enum": [
+            "linux-aarch64",
+            "linux-x86_64",
+            null
+          ]
+        },
+        "execution_mode": {
+          "enum": [
+            "native",
+            "emulated",
+            "unavailable"
+          ]
+        },
+        "runtime": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/metric"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "peak_memory": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/metric"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "performance_qualified": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "context": {
+          "$ref": "#/$defs/result/properties/context"
+        },
+        "runtime_variability": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/metric"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "median_memory": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/metric"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "benchmark_details": {
+          "$ref": "#/$defs/benchmark_details"
+        }
+      },
+      "required": [
+        "workload",
+        "target",
+        "execution_mode",
+        "runtime",
+        "peak_memory",
+        "performance_qualified",
+        "context"
+      ]
+    },
     "candidate": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "role": {
+          "enum": [
+            "performance",
+            "memory",
+            "architecture"
+          ]
+        },
+        "measurements": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/measurement"
+          }
+        },
         "proposal_id": {
           "type": "string",
           "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
@@ -216,6 +462,38 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "candidate_loop": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "max_tries": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 6
+            },
+            "tries_used": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 6
+            },
+            "stop_reason": {
+              "enum": [
+                "improvement_found",
+                "max_tries_reached",
+                "time_budget_exhausted",
+                "call_budget_exhausted",
+                "baseline_invalidated",
+                "no_actionable_progress",
+                "heldout_evaluation_failed"
+              ]
+            }
+          },
+          "required": [
+            "max_tries",
+            "tries_used",
+            "stop_reason"
+          ]
+        },
         "outcome": {
           "enum": [
             "candidate_selected",
@@ -351,10 +629,219 @@
         "report"
       ]
     },
+    "agent_activity": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "role": {
+          "enum": [
+            "performance",
+            "memory",
+            "architecture",
+            "correctness",
+            "critic",
+            "benchmark"
+          ]
+        },
+        "operation_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "status": {
+          "enum": [
+            "completed",
+            "failed"
+          ]
+        },
+        "backend_identity": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "started_at_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 8640000000000000
+        },
+        "finished_at_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 8640000000000000
+        },
+        "duration_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 8640000000000000
+        }
+      },
+      "required": [
+        "role",
+        "operation_id",
+        "status",
+        "backend_identity",
+        "error",
+        "started_at_ms",
+        "finished_at_ms",
+        "duration_ms"
+      ]
+    },
+    "recovery_event": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "proposal_id": {
+          "type": "string",
+          "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "job_id": {
+          "type": "string",
+          "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000
+        },
+        "status": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "worker_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "started_at_ms": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 8640000000000000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "finished_at_ms": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 8640000000000000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "proposal_id",
+        "job_id",
+        "attempt",
+        "status",
+        "worker_id",
+        "started_at_ms",
+        "finished_at_ms"
+      ]
+    },
     "task": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "sources": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "original": {
+              "$ref": "#/$defs/source_preview"
+            },
+            "selected": {
+              "$ref": "#/$defs/source_preview"
+            },
+            "generated": {
+              "type": "array",
+              "maxItems": 100,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "proposal_id": {
+                    "$ref": "#/$defs/task/properties/task_id"
+                  },
+                  "role": {
+                    "enum": [
+                      "performance",
+                      "memory",
+                      "architecture",
+                      null
+                    ]
+                  },
+                  "state": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "files": {
+                    "$ref": "#/$defs/source_preview"
+                  }
+                },
+                "required": [
+                  "proposal_id",
+                  "role",
+                  "state",
+                  "files"
+                ]
+              }
+            }
+          },
+          "required": [
+            "original",
+            "selected"
+          ]
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/check"
+          }
+        },
         "schema_version": {
           "const": 1
         },
@@ -365,7 +852,7 @@
         "example_id": {
           "anyOf": [
             {
-              "const": "sum-array"
+              "enum": ["sum-array", "dot-product", "array-stats", "matrix-multiply", "prefix-sum", "histogram", "insertion-sort", "linear-search", "convolution", "sum-array-slow", "prefix-sum-slow", "distinct-count-slow", "inversion-count-slow"]
             },
             {
               "type": "null"
@@ -421,7 +908,8 @@
             "deterministic",
             "replay",
             "model",
-            "unavailable"
+            "unavailable",
+            "mixed"
           ]
         },
         "backend_identity": {
@@ -467,6 +955,21 @@
             "source",
             "bundle"
           ]
+        },
+        "agent_activity": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/agent_activity"
+          }
+        },
+        "recovery_events": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/recovery_event"
+          }
+        },
+        "acceptance_policy": {
+          "$ref": "#/$defs/acceptance_policy"
         }
       },
       "required": [
@@ -534,7 +1037,7 @@
       "additionalProperties": false,
       "properties": {
         "id": {
-          "const": "sum-array"
+          "enum": ["sum-array", "dot-product", "array-stats", "matrix-multiply", "prefix-sum", "histogram", "insertion-sort", "linear-search", "convolution", "sum-array-slow", "prefix-sum-slow", "distinct-count-slow", "inversion-count-slow"]
         },
         "label": {
           "type": "string",
@@ -661,6 +1164,7 @@
                 "unsupported_target",
                 "idempotency_conflict",
                 "task_not_found",
+                "package_unavailable",
                 "download_unavailable",
                 "backend_unavailable",
                 "deadline_exceeded",
@@ -713,9 +1217,308 @@
         "schema_version",
         "error"
       ]
+    },
+    "strictness_policy": {
+      "enum": [
+        "strict",
+        "balanced",
+        "relaxed",
+        "custom"
+      ]
+    },
+    "acceptance_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "preset": {
+          "enum": [
+            "default",
+            "strict",
+            "balanced",
+            "relaxed",
+            "custom"
+          ]
+        },
+        "maximum_relative_mad": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "minimum_relative_improvement": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "maximum_memory_regression": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "maximum_runtime_regression": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "minimum_sample_seconds": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 10
+        },
+        "benchmark_alpha": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "selection_alpha": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "minimum_weighted_gain": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      },
+      "required": [
+        "preset",
+        "maximum_relative_mad",
+        "minimum_relative_improvement",
+        "maximum_memory_regression",
+        "maximum_runtime_regression",
+        "minimum_sample_seconds",
+        "benchmark_alpha",
+        "selection_alpha",
+        "minimum_weighted_gain"
+      ]
+    },
+    "custom_criteria": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "variability_percent": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "minimum_gain_percent": {
+          "type": "number",
+          "minimum": 0.01,
+          "maximum": 99
+        },
+        "memory_regression_percent": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "runtime_regression_percent": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "minimum_runtime_ms": {
+          "type": "number",
+          "minimum": 0.001,
+          "maximum": 10000
+        },
+        "significance_percent": {
+          "type": "number",
+          "minimum": 0.0001,
+          "maximum": 10
+        },
+        "weighted_gain_percent": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 99
+        }
+      },
+      "required": [
+        "variability_percent",
+        "minimum_gain_percent",
+        "memory_regression_percent",
+        "runtime_regression_percent",
+        "minimum_runtime_ms",
+        "significance_percent",
+        "weighted_gain_percent"
+      ]
+    },
+    "benchmark_details": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "objective": {
+          "enum": [
+            "runtime",
+            "memory"
+          ]
+        },
+        "workload_passed": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "unstable_runtime",
+              "unstable_memory",
+              "samples_too_short",
+              "memory_regression",
+              "runtime_regression",
+              "no_reliable_improvement",
+              "environment_changed",
+              "emulated_worker"
+            ]
+          }
+        },
+        "median_relative_gain": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "median_gain_lower_bound": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "runtime_regression_upper_bound": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "memory_relative_mad": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "maximum_relative_mad": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "minimum_relative_improvement": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "minimum_sample_seconds": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "maximum_memory_regression": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "maximum_runtime_regression": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "one_sided_sign_p": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "per_case_alpha": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "wins_above_minimum_gain": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "objective",
+        "workload_passed",
+        "reasons",
+        "median_relative_gain",
+        "median_gain_lower_bound",
+        "runtime_regression_upper_bound",
+        "memory_relative_mad",
+        "maximum_relative_mad",
+        "minimum_relative_improvement",
+        "minimum_sample_seconds",
+        "maximum_memory_regression",
+        "maximum_runtime_regression",
+        "one_sided_sign_p",
+        "per_case_alpha",
+        "wins_above_minimum_gain"
+      ]
     }
   },
   "oneOf": [
+    {
+      "$ref": "#/$defs/package_submission"
+    },
+    {
+      "$ref": "#/$defs/package_receipt"
+    },
     {
       "$ref": "#/$defs/submission"
     },

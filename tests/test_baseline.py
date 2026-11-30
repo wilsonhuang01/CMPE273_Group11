@@ -132,11 +132,12 @@ def test_package_rejects_invalid_files(submission_dir, change, tmp_path):
 def test_success_persists_baseline_and_does_not_select_or_start_agents(submission_dir, tmp_path):
     repo = Repository(tmp_path / "state")
     runner = FakeRunner()
-    result = run_baseline(read_package(submission_dir), repo, runner)
+    package = read_package(submission_dir)
+    result = run_baseline(package, repo, runner)
     assert result.WhichOneof("outcome") == "success"
-    assert list(result.success.passed_test_ids) == ["empty", "mixed"]
+    assert list(result.success.passed_test_ids) == [case.id for case in package.manifest.tests]
     assert result.success.benchmarks[0].peak_memory_bytes == 2048
-    assert runner.calls == 3
+    assert runner.calls == len(package.manifest.tests) + len(package.manifest.benchmark_test_ids)
     reopened = Repository(repo.root)
     assert reopened.get_task(result.meta.task_id)["status"] == "running"
     assert reopened.list_proposals(result.meta.task_id) == []
@@ -150,7 +151,7 @@ def test_success_persists_baseline_and_does_not_select_or_start_agents(submissio
         "benchmark",
     }
     log = json.loads(reopened.artifacts.get(result.log))
-    assert len(log["invocations"]) == 4
+    assert len(log["invocations"]) == 1 + runner.calls
     assert base64.b64decode(log["invocations"][1]["stdout_base64"]) == b"0\n"
 
 
@@ -190,7 +191,8 @@ def test_failing_test_never_produces_accepted_baseline(
 
 
 def test_measurement_run_also_requires_correct_stdout(submission_dir, tmp_path):
-    runner = FakeRunner(responses={3: Invocation(b"changed\n", b"", 0.1, 1024, 0)})
+    first_measurement = len(read_package(submission_dir).manifest.tests) + 1
+    runner = FakeRunner(responses={first_measurement: Invocation(b"changed\n", b"", 0.1, 1024, 0)})
     result = run_baseline(read_package(submission_dir), Repository(tmp_path / "state"), runner)
     assert result.failure.reason == pb.OUTPUT_MISMATCH
     assert result.failure.stage == pb.MEASURE

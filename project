@@ -12,4 +12,8 @@ if [ "${1:-}" = "client" ]; then
     shift
     exec .venv/bin/python -m compiler_optimizer.client "$@"
 fi
+if [ "${1:-}" = "web" ]; then
+    shift
+    exec .venv/bin/python -m compiler_optimizer.web "$@"
+fi
 exec .venv/bin/python tools/project.py "$@"

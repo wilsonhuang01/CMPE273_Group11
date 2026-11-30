@@ -113,9 +113,15 @@ def test_riscv_rejects_bad_candidates_without_losing_the_baseline(tmp_path, runn
 def test_real_riscv_cpp17_and_emulator_process_network_isolation(tmp_path, runner):
     files = dict(read_package(EXAMPLES / "sum-array").files)
     manifest = json.loads(files["submission.json"])
+    # This checks emulator isolation, not throughput on the website benchmark corpus.
+    # Synchronized C++ streams under QEMU can exceed the short per-case deadline
+    # on large inputs even though process/network restrictions work correctly.
+    manifest["tests"] = [case for case in manifest["tests"] if case["id"] in {"empty", "mixed"}]
+    manifest["benchmark_test_ids"] = ["mixed"]
+    fixtures = {case[key] for case in manifest["tests"] for key in ("stdin", "expected_stdout")}
+    files = {name: files[name] for name in fixtures}
     manifest.update(language="cpp17", sources=["main.cpp"])
     files["submission.json"] = json.dumps(manifest).encode()
-    del files["main.c"]
     files["main.cpp"] = b"""#include <iostream>
 #include <unistd.h>
 #include <sys/socket.h>
@@ -129,6 +135,9 @@ int main() {
 }"""
     result = run_baseline(package_from_files(files), Repository(tmp_path / "state"), runner)
     assert result.WhichOneof("outcome") == "success", result.failure
+    assert result.compiler.target == "linux-riscv64"
+    assert result.compiler.language == "cpp17"
+    assert set(result.success.passed_test_ids) == {"empty", "mixed"}
 
 
 @pytest.mark.skipif(

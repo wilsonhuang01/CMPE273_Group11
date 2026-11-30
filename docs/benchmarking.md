@@ -61,8 +61,10 @@ measurements; this is not an in-process microbenchmark or a guaranteed warm-cach
 
 Each invocation records supervised child elapsed seconds and peak child RSS in
 bytes, exit status, output hashes, profile, affinity and cleanup confirmation.
-Elapsed time includes child launch, execution and supervision through child exit;
-it excludes Docker setup, image inspection and artifact I/O. Peak RSS measures the
+Native elapsed time runs from release of the prepared child immediately before
+`execv` through `wait4` completion. It includes program startup and I/O and excludes
+launcher setup, usage-file writes, Python polling/cleanup, Docker setup, image
+inspection and artifact I/O. Peak RSS measures the
 supervised process, not the full container. Native measurement v2 excludes the
 Python pre-exec RSS floor using a protected C `wait4` launcher; evaluations require
 that version. See [measurement policy](sandbox.md#native-rss-measurement-v2). Output is checked against the original
@@ -73,7 +75,7 @@ verification. Failure details retain the bounded invocation log.
 
 Every selected workload must pass all gates:
 
-- Both median durations meet `minimum_sample_seconds` (default 10 ms) and at least
+- Both median durations meet `minimum_sample_seconds` (default 0.5 ms) and at least
   100 clock ticks. The tiny sum-array fixtures often fail this gate intentionally;
   use longer deterministic workloads for performance evaluation.
 - Each program's median absolute deviation divided by its median runtime is at
@@ -89,6 +91,10 @@ Every selected workload must pass all gates:
   satisfying `sum(comb(n,j), j=0..k-1) / 2**n <= a`. The gain at rank `k` is a
   one-sided lower confidence bound for the population median paired gain. It must
   exist and exceed the minimum gain, and the sign-test p-value must be at most `a`.
+
+The 0.5 ms default applies to newly frozen plans. Existing tasks and saved reports
+retain their original thresholds. Restart a running coordinator after changing
+the default, then submit a new task; reopening an old task does not resample it.
 
 The statistical interpretation assumes independent pairs from stable execution
 conditions. Noise checks and alternating order help detect or reduce interference

@@ -118,6 +118,8 @@ class ArtifactTransferService(rpc.ArtifactTransferServiceServicer):
                 if (
                     prior.meta != header.meta
                     or prior.package != header.package
+                    or prior.strictness_policy != header.strictness_policy
+                    or prior.custom_policy_json != header.custom_policy_json
                     or (header.target and prior.compiler.target != header.target)
                 ):
                     raise ConflictError("upload changes an existing submission")
@@ -128,6 +130,8 @@ class ArtifactTransferService(rpc.ArtifactTransferServiceServicer):
                     meta=header.meta,
                     manifest=package.manifest,
                     compiler=compiler,
+                    strictness_policy=header.strictness_policy,
+                    custom_policy_json=header.custom_policy_json,
                     package=self.repository.artifacts.put(data),
                     source=pb.SourceVersion(
                         version=1, bundle=self.repository.artifacts.put(package.source_bundle)

@@ -49,6 +49,11 @@ class CoordinatorServiceStub(object):
                 request_serializer=compiler__optimizer_dot_shared_dot_v1_dot_contracts__pb2.OptimizationQuery.SerializeToString,
                 response_deserializer=compiler__optimizer_dot_shared_dot_v1_dot_contracts__pb2.OptimizationResult.FromString,
                 _registered_method=True)
+        self.StopOptimization = channel.unary_unary(
+                '/compiler_optimizer.v1.CoordinatorService/StopOptimization',
+                request_serializer=compiler__optimizer_dot_shared_dot_v1_dot_contracts__pb2.OptimizationQuery.SerializeToString,
+                response_deserializer=compiler__optimizer_dot_shared_dot_v1_dot_contracts__pb2.OptimizationResult.FromString,
+                _registered_method=True)
 
 
 class CoordinatorServiceServicer(object):
@@ -72,6 +77,12 @@ class CoordinatorServiceServicer(object):
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def StopOptimization(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_CoordinatorServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -87,6 +98,11 @@ def add_CoordinatorServiceServicer_to_server(servicer, server):
             ),
             'GetOptimizationResult': grpc.unary_unary_rpc_method_handler(
                     servicer.GetOptimizationResult,
+                    request_deserializer=compiler__optimizer_dot_shared_dot_v1_dot_contracts__pb2.OptimizationQuery.FromString,
+                    response_serializer=compiler__optimizer_dot_shared_dot_v1_dot_contracts__pb2.OptimizationResult.SerializeToString,
+            ),
+            'StopOptimization': grpc.unary_unary_rpc_method_handler(
+                    servicer.StopOptimization,
                     request_deserializer=compiler__optimizer_dot_shared_dot_v1_dot_contracts__pb2.OptimizationQuery.FromString,
                     response_serializer=compiler__optimizer_dot_shared_dot_v1_dot_contracts__pb2.OptimizationResult.SerializeToString,
             ),
@@ -170,6 +186,33 @@ class CoordinatorService(object):
             request,
             target,
             '/compiler_optimizer.v1.CoordinatorService/GetOptimizationResult',
+            compiler__optimizer_dot_shared_dot_v1_dot_contracts__pb2.OptimizationQuery.SerializeToString,
+            compiler__optimizer_dot_shared_dot_v1_dot_contracts__pb2.OptimizationResult.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def StopOptimization(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/compiler_optimizer.v1.CoordinatorService/StopOptimization',
             compiler__optimizer_dot_shared_dot_v1_dot_contracts__pb2.OptimizationQuery.SerializeToString,
             compiler__optimizer_dot_shared_dot_v1_dot_contracts__pb2.OptimizationResult.FromString,
             options,

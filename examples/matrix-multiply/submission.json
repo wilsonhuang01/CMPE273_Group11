@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "name": "matrix-multiply",
+  "language": "c17",
+  "sources": [
+    "main.c"
+  ],
+  "tests": [
+    {
+      "id": "single",
+      "stdin": "tests/single.in",
+      "expected_stdout": "tests/single.out",
+      "args": []
+    },
+    {
+      "id": "mixed",
+      "stdin": "tests/mixed.in",
+      "expected_stdout": "tests/mixed.out",
+      "args": []
+    },
+    {
+      "id": "identity",
+      "stdin": "tests/identity.in",
+      "expected_stdout": "tests/identity.out",
+      "args": []
+    },
+    {
+      "id": "large-dense",
+      "stdin": "tests/large-dense.in",
+      "expected_stdout": "tests/large-dense.out",
+      "args": []
+    },
+    {
+      "id": "large-identity",
+      "stdin": "tests/large-identity.in",
+      "expected_stdout": "tests/large-identity.out",
+      "args": []
+    },
+    {
+      "id": "large-zero",
+      "stdin": "tests/large-zero.in",
+      "expected_stdout": "tests/large-zero.out",
+      "args": []
+    }
+  ],
+  "benchmark_test_ids": [
+    "large-dense",
+    "large-identity",
+    "large-zero"
+  ],
+  "limits": {
+    "compile_wall_seconds": 30,
+    "compile_memory_mib": 1024,
+    "run_wall_seconds": 2,
+    "run_memory_mib": 256,
+    "output_kib": 256
+  }
+}

@@ -71,9 +71,13 @@ backend's Python call; adapters must enforce their own call deadlines.
 
 Each candidate claims measurement durably before sampling. Completed measurements,
 including noisy or statistically unqualified runs, cannot be sampled again under
-another plan, job attempt or entry point. A crash leaving an unfinished claim is
-also excluded rather than resampled. Only recorded infrastructure/measurement
-failures permit another attempt, with the same plan and a persistent retry cap.
+another plan, job attempt or entry point. Unmanaged interrupted claims remain
+closed. A managed unfinished claim can retry only after its owning execution
+lease is fenced for an infrastructure failure or expiry and sandbox cleanup is
+confirmed for that exact lease. Cleanup cannot release a completed claim or a
+replacement worker's claim. Retries use the same plan, discard unfinished samples,
+and consume the persistent recovery and measurement attempt budgets. Recorded
+infrastructure/measurement failures also permit this bounded retry.
 Pre-migration reports are checked before issuing a new claim. Idempotent report
 redelivery and cached reads remain supported.
 

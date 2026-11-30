@@ -63,7 +63,12 @@ class Runner:
         self.events.append(("execute", role, build_profile))
         values = list(map(int, package.files[case.stdin].split()))
         output = f"{sum(values[1:])}\n".encode()
-        if self.mode == "wrong-generated" and role == "candidate" and values[0] > 6:
+        if (
+            self.mode == "wrong-generated"
+            and role == "candidate"
+            and case.id.startswith(("random-", "fuzz-", "heldout-"))
+            and values[0] > 6
+        ):
             output = b"wrong\n"
         if self.mode == "baseline-drift" and role == "baseline":
             output = b"changed\n"
@@ -96,8 +101,9 @@ def test_verified_candidate_has_complete_evidence_and_benchmarks_last(scenario):
     policy = plan()
     result = run_verification(repo, task_id, proposal_id, runner, policy)
     assert result.WhichOneof("outcome") == "success"
-    assert len(result.success.passed_test_ids) == 7
-    assert len(result.success.benchmarks) == 1
+    expected_cases = len(runner.original.manifest.tests) + 5
+    assert len(result.success.passed_test_ids) == expected_cases
+    assert len(result.success.benchmarks) == len(runner.original.manifest.benchmark_test_ids)
     assert runner.events[-1] == ("execute", "candidate", "normal")
     assert ("execute", "baseline", "undefined") in runner.events[:-1]
     assert ("execute", "candidate", "undefined") in runner.events[:-1]
@@ -106,7 +112,7 @@ def test_verified_candidate_has_complete_evidence_and_benchmarks_last(scenario):
     job = repo.list_jobs(task_id)[-1]
     assert len(job.additional_test_ids) == 5
     assert VerificationPlan.parse(repo.artifacts.get(job.verification_plan)) == policy
-    assert len(json.loads(repo.artifacts.get(job.verification_inputs))["cases"]) == 7
+    assert len(json.loads(repo.artifacts.get(job.verification_inputs))["cases"]) == expected_cases
     assert repo.get_task(task_id)["status"] == "running"
     assert repo.get_decision(task_id) is None
 
@@ -160,7 +166,9 @@ def test_generator_is_reproducible_and_domain_preserving():
     package = read_package(EXAMPLES / "sum-array")
     first = generate_cases(package, plan())
     assert first == generate_cases(package, plan())
-    for case in first[2:]:
+    for case in first:
+        if case.kind == "supplied":
+            continue
         values = list(map(int, case.stdin.split()))
         assert values[0] == len(values) - 1
         assert 0 <= values[0] <= 8

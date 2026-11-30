@@ -76,6 +76,20 @@ def test_clear_gain_and_exact_bound():
     assert BenchmarkPlan.parse(plan.encode()) == plan
 
 
+@pytest.mark.parametrize("candidate_seconds,qualified", [(0.0005, True), (0.000499, False)])
+def test_default_half_millisecond_duration_boundary(candidate_seconds, qualified):
+    plan = BenchmarkPlan()
+    assert plan.minimum_sample_seconds == 0.0005
+    raw = raw_data(plan)
+    for phase in ("warmups", "pairs"):
+        for pair in raw["cases"]["work"][phase]:
+            pair["samples"]["baseline"]["wall_seconds"] = 0.001
+            pair["samples"]["candidate"]["wall_seconds"] = candidate_seconds
+    result = analyze(raw, plan, ["work"])
+    assert result["qualified"] is qualified
+    assert ("samples_too_short" in result["cases"]["work"]["reasons"]) is not qualified
+
+
 def test_multiple_workloads_require_family_wise_significance():
     plan = BenchmarkPlan(warmups=0, repetitions=7)
     raw = raw_data(plan)
@@ -120,7 +134,7 @@ def test_conservative_retention(kind, reason):
         for i, pair in enumerate(raw["cases"]["work"]["pairs"]):
             b, c = pair["samples"]["baseline"], pair["samples"]["candidate"]
             if kind == "short":
-                b["wall_seconds"], c["wall_seconds"] = 0.001, 0.0008
+                b["wall_seconds"], c["wall_seconds"] = 0.0001, 0.00008
             elif kind == "noise":
                 b["wall_seconds"] = [1.0, 2.0, 4.0][i % 3]
                 c["wall_seconds"] = 0.8 * b["wall_seconds"]
@@ -211,7 +225,7 @@ def test_verified_binaries_reused_then_selection_allowed(verified):
     old_events = list(runner.events)
     report = run_benchmark(repo, task, result.job_id, runner)
     assert report["analysis"]["qualified"]
-    assert len(runner.benchmark_events) == 34
+    assert len(runner.benchmark_events) == 34 * len(runner.original.manifest.benchmark_test_ids)
     assert all(cpu == 0 for _, cpu in runner.benchmark_events)
     assert not any(event[0] == "compile" for event in runner.events[len(old_events) :])
     assert len(repo.list_benchmarks(task)) == 1

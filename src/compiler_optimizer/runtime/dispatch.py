@@ -37,6 +37,30 @@ from compiler_optimizer.workers.targets import DEFAULT_IMAGES
 from compiler_optimizer.workers.verification_plan import VerificationPlan
 
 
+def cleanup_task(repository, task_id, *, remote=False):
+    """Remove task-owned sandboxes or request remote cancellation."""
+    if remote:
+        deadline = time.monotonic() + 5
+        while not repository.cancel_fleet_task(task_id):
+            if time.monotonic() >= deadline:
+                raise InfrastructureError("remote sandbox cleanup is unconfirmed")
+            time.sleep(0.1)
+        return
+    for path in (repository.root / "submission-watchdogs" / task_id).glob("*/lease.json"):
+        status = path.with_name("status.json")
+        if status.exists() and read_json(status).get("state") == "removed":
+            continue
+        lease = read_json(path)
+        require(
+            re.fullmatch(r"compiler-baseline-[0-9a-f]{32}", lease["container"]) is not None,
+            "invalid stored watchdog container",
+        )
+        # Only remove the task-owned container identified by its watchdog lease.
+        path.with_name("stop.json").write_text(json.dumps({"reason": "dispatcher_resume"}))
+        if remove_owned(lease) != "removed":
+            raise InfrastructureError("previous sandbox cleanup unconfirmed")
+
+
 class SubmissionDispatcher:
     def __init__(
         self,
@@ -116,27 +140,7 @@ class SubmissionDispatcher:
         return self.repository.root / "submission-watchdogs" / task_id
 
     def _cleanup(self, task_id):
-        """Confirm removal of a previous owner's sandboxes before resuming its work."""
-        if self.settings.execution_backend == "remote":
-            deadline = time.monotonic() + 5
-            while not self.repository.cancel_fleet_task(task_id):
-                if time.monotonic() >= deadline:
-                    raise InfrastructureError("remote sandbox cleanup is unconfirmed")
-                time.sleep(0.1)
-            return
-        for path in self.watchdogs(task_id).glob("*/lease.json"):
-            status = path.with_name("status.json")
-            if status.exists() and read_json(status).get("state") == "removed":
-                continue
-            lease = read_json(path)
-            require(
-                re.fullmatch(r"compiler-baseline-[0-9a-f]{32}", lease["container"]) is not None,
-                "invalid stored watchdog container",
-            )
-            # The dispatch claim ensures that no other coordinator owns this task's work.
-            path.with_name("stop.json").write_text(json.dumps({"reason": "dispatcher_resume"}))
-            if remove_owned(lease) != "removed":
-                raise InfrastructureError("previous sandbox cleanup unconfirmed")
+        cleanup_task(self.repository, task_id, remote=self.settings.execution_backend == "remote")
 
     def run_once(self, stop=None):
         """Claim and process one due task. A crash leaves the task claimable after its lease."""
@@ -205,6 +209,17 @@ class SubmissionDispatcher:
         interval = self.lease_ms / 3000
         due = time.monotonic() + interval
         while not done.wait(min(0.5, interval)):
+            execution = self.repository.get_execution(claim["task_id"])
+            if execution and execution["error_code"] == "user_stopped":
+                task_stop.set()
+                try:
+                    self._cleanup(claim["task_id"])
+                except Exception as error:
+                    self._event(
+                        "dispatch_stop_cleanup_failed", claim, error_class=type(error).__name__
+                    )
+                    continue
+                continue
             if stop is not None and stop.is_set():
                 task_stop.set()
             if time.monotonic() < due:

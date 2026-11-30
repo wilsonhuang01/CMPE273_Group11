@@ -252,6 +252,10 @@ class ModelPatchBackend(_StructuredCaller):
                 + "\nEND EVIDENCE\n"
                 "Address the actionable findings. Return a complete patch against the assigned "
                 "original source, incorporating retained changes from the previous patch. "
+                "An empty previous_patch means generation failed before a valid patch existed. "
+                "A correct candidate can still be rejected for no reliable improvement; in that "
+                "case try a different safe transformation. Compiler diagnostics describe the "
+                "previous candidate, not changes to the fixed compiler or verification policy. "
                 "Do not repeat a rejected patch. Decline if no safe progress is possible."
             )
 

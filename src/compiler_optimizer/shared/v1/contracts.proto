@@ -66,6 +66,10 @@ message Submission {
   ArtifactRef package = 3;
   SourceVersion source = 4;
   CompilerSettings compiler = 5;
+  // Empty preserves operator defaults; otherwise strict, balanced, relaxed, or custom.
+  string strictness_policy = 6;
+  // Bounded, validated custom criteria in percentages and milliseconds.
+  string custom_policy_json = 7;
 }
 
 enum AgentRole {
@@ -244,12 +248,15 @@ message OptimizationResult {
   string report_json = 4;
   optional ArtifactRef report = 5;
   optional SourceVersion selected_source = 6;
+  // Public acceptance thresholds from the immutable execution configuration.
+  string acceptance_policy_json = 7;
 }
 
 service CoordinatorService {
   rpc SubmitSubmission(Submission) returns (Receipt);
   rpc SubmitProposal(Proposal) returns (Receipt);
   rpc GetOptimizationResult(OptimizationQuery) returns (OptimizationResult);
+  rpc StopOptimization(OptimizationQuery) returns (OptimizationResult);
 }
 
 // Inputs and outputs use the agent's own task-scoped content store. No shared database.
@@ -298,6 +305,8 @@ message PackageUploadHeader {
   ArtifactRef package = 2;
   // Empty selects the server's native CPU profile.
   string target = 3;
+  string strictness_policy = 4;
+  string custom_policy_json = 5;
 }
 
 message PackageUploadFrame {

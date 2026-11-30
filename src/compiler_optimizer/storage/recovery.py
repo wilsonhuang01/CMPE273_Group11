@@ -415,6 +415,15 @@ class RecoveryStorage:
                 ),
             )
             self._release_worker(db, lease, policy, reason != "program_crash")
+            if (
+                not exhausted
+                and reason == "infrastructure_failure"
+                and cleanup_confirmed
+                and lease["mode"] == "evaluate"
+            ):
+                self._retry_interrupted_measurement(
+                    db, lease["task_id"], lease["proposal_id"], lease["lease_token"]
+                )
             if not exhausted:
                 return self._outbox(
                     db, lease, "retry", {"attempt": lease["attempt"], "reason": reason}
@@ -461,6 +470,19 @@ class RecoveryStorage:
 
     def confirm_recovery_cleanup(self, task_id, proposal_id, token):
         with self._transaction() as db:
+            row = db.execute(
+                "SELECT j.*, a.status AS attempt_status FROM recovery_jobs j "
+                "JOIN recovery_attempts a ON a.job_id=j.job_id AND a.attempt=j.attempt "
+                "WHERE j.task_id=? AND j.proposal_id=? AND j.scope=? AND j.cleanup_token=?",
+                (task_id, proposal_id, RECOVERY_SCOPE.get(), token),
+            ).fetchone()
+            if (
+                row is not None
+                and row["state"] == "backoff"
+                and row["mode"] == "evaluate"
+                and row["attempt_status"] in {"lease_expired", "infrastructure_failure"}
+            ):
+                self._retry_interrupted_measurement(db, task_id, proposal_id, token)
             db.execute(
                 "UPDATE recovery_jobs SET cleanup_token=NULL "
                 "WHERE task_id=? AND proposal_id=? AND scope=? "

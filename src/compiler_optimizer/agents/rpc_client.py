@@ -100,7 +100,9 @@ class AgentClient:
                 raise AgentUnavailable("agent deadline expired")
             return seconds
 
+        started = time.monotonic()
         receipt = {
+            "started_at_ms": time.time_ns() // 1_000_000,
             "schema_version": 1,
             "role": name,
             "operation": operation,
@@ -139,7 +141,22 @@ class AgentClient:
 
                     stored = stub.PutArtifact(frames(), timeout=remaining(), metadata=metadata)
                     require(stored == ref, "agent changed uploaded artifact identity")
-                response = getattr(stub, method)(request, timeout=remaining(), metadata=metadata)
+                pending = getattr(stub, method).future(
+                    request, timeout=remaining(), metadata=metadata
+                )
+                try:
+                    while True:
+                        execution = repository.get_execution(request.meta.task_id)
+                        if execution and execution["error_code"] == "user_stopped":
+                            raise AgentUnavailable("task stopped by user")
+                        try:
+                            response = pending.result(timeout=0.2)
+                            break
+                        except grpc.FutureTimeoutError:
+                            continue
+                finally:
+                    if not pending.done():
+                        pending.cancel()
                 receipt["response"] = reference(repository.artifacts.put(wire(response)))
                 provenance = (
                     response.agent_provenance
@@ -189,7 +206,11 @@ class AgentClient:
             receipt["error"] = type(error).__name__
             raise
         finally:
-            repository.record_agent_rpc(request.meta.task_id, role, operation, digest, receipt)
+            receipt["finished_at_ms"] = time.time_ns() // 1_000_000
+            receipt["duration_ms"] = max(0, int((time.monotonic() - started) * 1000))
+            execution = repository.get_execution(request.meta.task_id)
+            if not execution or execution["error_code"] != "user_stopped":
+                repository.record_agent_rpc(request.meta.task_id, role, operation, digest, receipt)
 
     def generator(self, role, patch_ref=None):
         client = self

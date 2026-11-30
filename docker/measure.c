@@ -15,6 +15,7 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 /* Thread-enabled children cannot fork processes or change syscall ABI. The outer
@@ -56,6 +57,8 @@ static int threads_only(void) {
 
 /* Trusted root launcher: only its child executes submitted code, after dropping
  * identity. wait4 measures a fresh native child, excluding Python's pre-exec RSS.
+ * Monotonic wall time spans gate release through wait4, excluding launcher setup
+ * and usage-file serialization (and the Python supervisor's polling/cleanup).
  * /work/run is root-owned, mode 0755; the program cannot forge usage.json. */
 int main(int argc, char **argv) {
     if (geteuid() != 0 || argc < 2)
@@ -108,11 +111,13 @@ int main(int argc, char **argv) {
     close(ready[1]);
     close(gate[0]);
     char signal;
-    if (read(ready[0], &signal, 1) == 1) {
-        if (perf && !receive_counters(transfer[0]))
-            return 125;
-        (void)write(gate[1], &signal, 1);
-    }
+    if (read(ready[0], &signal, 1) != 1)
+        return 125;
+    if (perf && !receive_counters(transfer[0]))
+        return 125;
+    struct timespec started, finished;
+    if (clock_gettime(CLOCK_MONOTONIC, &started) != 0 || write(gate[1], &signal, 1) != 1)
+        return 125;
     close(transfer[0]);
     close(ready[0]);
     close(gate[1]);
@@ -122,6 +127,9 @@ int main(int argc, char **argv) {
         if (errno != EINTR)
             return 125;
     }
+    if (clock_gettime(CLOCK_MONOTONIC, &finished) != 0)
+        return 125;
+    double wall = (finished.tv_sec - started.tv_sec) + (finished.tv_nsec - started.tv_nsec) / 1e9;
     (void)read(errors[0], &failure, sizeof(failure));
     close(errors[0]);
     int descriptor = open("/work/run/usage.json", O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
@@ -132,7 +140,7 @@ int main(int argc, char **argv) {
             usage.ru_maxrss * 1024, failure);
     double cpu = usage.ru_utime.tv_sec + usage.ru_utime.tv_usec / 1e6 + usage.ru_stime.tv_sec +
                  usage.ru_stime.tv_usec / 1e6;
-    dprintf(descriptor, ",\"cpu_seconds\":%.9f", cpu);
+    dprintf(descriptor, ",\"cpu_seconds\":%.9f,\"wall_seconds\":%.9f", cpu, wall);
     if (perf)
         write_counters(descriptor);
     dprintf(descriptor, "}\n");

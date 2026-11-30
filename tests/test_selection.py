@@ -164,14 +164,19 @@ def test_weighted_regression_retains_baseline_even_when_role_objective_qualifies
 
 
 def test_generation_failure_is_audited_without_dropping_planned_cohort_size(cohort):
-    _, _, task, _, coordinator = cohort
+    _, runner, task, _, coordinator = cohort
     audit = coordinator.run(
         task
     )  # Memory starter intentionally refuses an already-streaming source
     memory = next(c for c in audit["candidates"] if c["role"] == "memory")
     assert memory["reasons"] == ["generation_failed"]
     eligible = next(c for c in audit["candidates"] if c["state"] == "eligible")
-    assert eligible["statistics"]["cases"]["mixed"]["per_case_alpha"] == 0.05 / 3
+    case_count = len(runner.original.manifest.benchmark_test_ids)
+    assert len(eligible["statistics"]["cases"]) == case_count
+    assert all(
+        case["per_case_alpha"] == 0.05 / (3 * case_count)
+        for case in eligible["statistics"]["cases"].values()
+    )
 
 
 def test_frozen_policy_and_incomplete_cohort_block_early_selection(cohort):

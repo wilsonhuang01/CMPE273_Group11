@@ -1,7 +1,7 @@
 # Browser API and optimizer handoff (W02)
 
 This is the version 1 implementation contract for W04 and the future AWS
-adapter. It defines planned routes, not a running server. The
+adapter. W04 implements these routes in the [local web service](website-web-service.md). The
 [W01 journey](website-demo.md) remains the product scope. Local development and
 fixture validation need no AWS resources. AWS compatibility is pending deployment
 handoff, not established by this document.
@@ -21,7 +21,8 @@ Additive optional fields can extend v1; changed required fields or meanings need
 All JSON envelopes carry `schema_version: 1`. Browser URLs are same-origin and
 relative. The Python service holds all endpoint, CA and token configuration.
 Return `Cache-Control: no-store` for API responses and attachments; accept JSON
-submission bodies only, at most 4 KiB. Enforce same-origin POST requests. No token,
+task submission bodies only, at most 4 KiB. W08's separate package endpoint accepts
+bounded ZIP bytes as described below. Enforce same-origin POST requests. No token,
 raw provider response, stack trace, coordinator path or backend error text is
 returned to the browser. Source preview strings are rendered using text nodes.
 
@@ -67,7 +68,89 @@ no comparable summary is available. No client-derived speedup is required.
 Only expose sanitized summaries of known report fields, not arbitrary report JSON.
 Empty checks/candidates mean no summarized evidence is available, not approval.
 
+W07 adds optional v1 fields without changing existing required fields:
+
+- Task `sources.original` and `sources.selected`: nullable arrays of `{name, text}`
+  from verified task-owned source ZIPs, bounded to 128 KiB of UTF-8 content per
+  preview. These never substitute today's bundled example for historical input.
+- Task `checks`: safe failure diagnostics, such as a rejected baseline's recorded
+  failure category, without inventing individual passing test cases.
+- Candidate `role` and `measurements`: per-proposal, per-workload metrics,
+  qualification, target, execution mode and context. Runtime is the backend's median
+  in ms; memory is peak RSS in KiB. Repetitions count measured pairs, excluding
+  warmups, and are checked against the registered plan. Runtime uncertainty labels
+  the backend's one-sided relative-gain lower bound and per-case alpha; no memory
+  interval is inferred from it.
+
+Nested correctness/evaluation/benchmark/raw/plan references must belong to the
+verified catalog and pass size/hash checks. Unsupported versions or inconsistent
+identities fail closed. The known unversioned generation-abstention record is
+supported alongside schema-v1 evaluations; its free-text message is never exposed.
+Reviewer verdicts are independent of actual test lists. Provider provenance remains
+unavailable when not established by task evidence.
+
+Measurements are compared only within a stable paired execution environment,
+compiler and workload. Different workloads stay separate. Selected-result metrics
+remain null unless exactly one comparable selected-candidate workload is available.
+Original-retained results do not borrow excluded-proposal metrics or imply gains.
+Emulated evidence never qualifies performance. Compile-only and LLVM formats remain
+unsupported in this native-CPU browser milestone.
+
+Attachments include `X-Content-SHA256`, the final ZIP's digest after evidence
+verification. The browser bounds the response to 512 MiB and verifies that digest
+before handing a task-named attachment to its save flow. This is a same-origin
+integrity check, not a signature. UI states distinguish pending/unavailable,
+downloading, verified handoff and failed transfer. Retrying never resubmits a task.
+
 ## Durable submission identity
+
+### W08 package upload extension
+
+`POST /api/v1/packages` accepts raw `application/zip`, not multipart fields or paths.
+Supply a canonical nonzero UUID in `X-Upload-ID` and SHA-256 of the exact uploaded
+ZIP bytes in `X-Package-SHA256`. The response is HTTP 201 `package_receipt`, including
+on an identical retry: `schema_version`, `package_reference` (the upload UUID),
+`package_sha256` (the deterministic canonical bundle digest), validated native
+`target`, `language: c17` and bounded source previews. Upload validates/stages only;
+it performs no coordinator RPC or compilation and creates no optimizer task.
+
+Use the existing optimizer ZIP format: ZIP_STORED regular files, normalized relative
+paths, a v1 `submission.json`, required source and stdin/expected-output fixtures.
+Reusing `unbundle`/`package_from_files` rejects traversal, duplicates, links,
+directory entries, compression, missing files and unknown manifest options.
+This browser extension requires UTF-8 text and UTF-8-marked non-ASCII ZIP names.
+The current capability record establishes native C17 only; C++/CUDA uploads fail
+closed. Neither compiler flags nor provider/verification-policy overrides are added.
+
+Limits are 100 entries, 10 MiB of file contents, 12 MiB of ZIP bytes and a 30-second
+body-read deadline. The service admits at most eight concurrent HTTP operations.
+Unclaimed package payloads share a 128 MiB staging quota. Invalid input is 400,
+known size overflow is 413, unvalidated capability/language is 409
+`unsupported_target`, and capacity is 429 with Retry-After. Errors remain sanitized.
+Request bytes stay in bounded memory and are never extracted into temporary paths.
+
+Staged payloads expire after 24 hours, with lazy cleanup on upload/submission.
+Only upload identity/digest/target metadata is retained after expiry, not source
+previews. SQLite free pages are reused; this is not secure erasure or a background
+cleanup job. An identical re-upload restores the same reference and receipt;
+changing its ZIP bytes returns 409 `idempotency_conflict`. Bindings remain in the
+environment-bound ledger for the deployment lifetime.
+
+An uploaded task uses the new `package_submission` variant, which replaces
+`example_id`/`example_sha256` with `package_reference`/`package_sha256` and preserves
+`schema_version`, `request_id` and `target`. Mixing the variants or adding paths,
+credentials or compiler options is invalid. Existing example bodies are unchanged.
+An expired/missing reference returns 409 `package_unavailable` before RPC: re-upload
+the saved ZIP and retry the same task body/identity. Once the request ledger has
+bound its own complete snapshot/header, that snapshot survives staging expiry.
+
+The browser commits one active ZIP Blob and upload identity to IndexedDB before
+upload; localStorage continues to hold the full task submission body. Web Locks
+coordinate both flows. Reload reads these stores but sends nothing automatically.
+An uncertain upload receipt offers explicit same-identity re-upload; uncertain task
+intake offers the existing same-identity submission retry. Selecting a different
+ZIP is a distinct upload, and cannot replace an active task's package. Browser
+validation is supplementary: the adapter and coordinator both enforce their limits.
 
 Before sending, the browser persists a cryptographically random UUID request ID
 and the full submission body. Retry after timeout, disconnect, lost receipt or
@@ -175,8 +258,17 @@ no current RPC catalog or aggregated readiness API: use W03's operator-validated
 [capability record](website-backend-baseline.md), fail closed if absent, and
 revalidate at deployment. A future
 capability RPC would be an explicit extension. No additional task progress RPC is
-required for this milestone; per-agent activity, retries and percentages are omitted
-unless later supported by task-scoped evidence. W02 adds no backend RPC fields.
+required for this milestone. Task responses now add `agent_activity` and
+`recovery_events`, derived from hash-verified task-owned RPC receipts and candidate
+evaluation records. Active polling fetches only those artifact kinds, bounded to
+1,000 records, 8 MiB and the read deadline. Completed receipts establish backend
+identities; different backend categories produce `backend: mixed`. Missing
+provenance remains unavailable, and replay is distinguished from live providers.
+These fields describe committed operations and recorded execution attempts;
+in-flight calls and a complete scheduler event stream are not exposed. Recovery
+attempts become visible when candidate evaluation evidence is published. The
+browser displays these limits rather than inferring missing activity or progress
+percentages. No backend RPC fields were added.
 
 ## AWS handoff record
 
@@ -213,3 +305,9 @@ Readiness requires compatible deployed revisions/proto/report formats, trusted T
 working authentication and network access from the web runtime, enabled execution
 and transfer, available native workers and ledger storage. Do not expose a shared
 operator token to the browser. Per-user tenancy is outside this trusted-team demo.
+
+Completed task results may include `result.candidate_loop`, with integer
+`max_tries` (1–6), `tries_used` (0 through the configured maximum), and a bounded
+`stop_reason`. The adapter validates this summary against the immutable selection
+report. Planned but unattempted loop candidates have state `skipped` and an
+explicit reason, such as `improvement_found`.

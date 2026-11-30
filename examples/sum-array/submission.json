@@ -2,7 +2,9 @@
   "schema_version": 1,
   "name": "sum-array",
   "language": "c17",
-  "sources": ["main.c"],
+  "sources": [
+    "main.c"
+  ],
   "tests": [
     {
       "id": "empty",
@@ -15,9 +17,31 @@
       "stdin": "tests/mixed.in",
       "expected_stdout": "tests/mixed.out",
       "args": []
+    },
+    {
+      "id": "large-mixed",
+      "stdin": "tests/large-mixed.in",
+      "expected_stdout": "tests/large-mixed.out",
+      "args": []
+    },
+    {
+      "id": "large-wide",
+      "stdin": "tests/large-wide.in",
+      "expected_stdout": "tests/large-wide.out",
+      "args": []
+    },
+    {
+      "id": "large-reverse",
+      "stdin": "tests/large-reverse.in",
+      "expected_stdout": "tests/large-reverse.out",
+      "args": []
     }
   ],
-  "benchmark_test_ids": ["mixed"],
+  "benchmark_test_ids": [
+    "large-mixed",
+    "large-wide",
+    "large-reverse"
+  ],
   "limits": {
     "compile_wall_seconds": 30,
     "compile_memory_mib": 1024,

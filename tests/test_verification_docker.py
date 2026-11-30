@@ -53,15 +53,20 @@ def test_real_optimized_proposal_passes_differential_sanitizer_and_generated_cas
     plan = VerificationPlan(generator=ArrayGenerator(273, 1, 2, 0, 8, -100, 100))
     result = run_verification(repo, task, proposal, runner, plan)
     assert result.WhichOneof("outcome") == "success", result.failure
-    assert len(result.success.passed_test_ids) == 5
+    supplied_cases = len(read_package(EXAMPLES / "sum-array").manifest.tests)
+    assert len(result.success.passed_test_ids) == supplied_cases + 3
     assert repo.get_task(task)["status"] == "running"
 
 
 def test_real_generated_input_exposes_candidate_that_passes_fixed_fixtures(tmp_path, runner):
+    # Fail inside the generated length domain while preserving large supplied fixtures.
     source = (
         (EXAMPLES / "sum-array/main.c")
         .read_bytes()
-        .replace(b'printf("%lld\\n", sum);', b'if (count > 6) sum++; printf("%lld\\n", sum);')
+        .replace(
+            b'printf("%lld\\n", sum);',
+            b'if (count > 6 && count <= 8) sum++; printf("%lld\\n", sum);',
+        )
     )
     assert b"count > 6" in source
     repo, task, proposal = prepare(tmp_path, runner, source)

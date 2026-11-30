@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Compiler optimizer browser adapter",
-    "version": "1.0.0"
+    "version": "1.1.0"
   },
   "servers": [
     {
@@ -10,6 +10,21 @@
     }
   ],
   "paths": {
+    "/api/v1/packages": {
+      "post": {
+        "operationId": "uploadPackage",
+        "description": "Validate a bounded optimizer ZIP and durably stage it without executing it. Identical retries preserve the package reference.",
+        "parameters": [
+          {"in": "header", "name": "X-Upload-ID", "required": true, "schema": {"$ref": "./schema.json#/$defs/submission/properties/request_id"}},
+          {"in": "header", "name": "X-Package-SHA256", "required": true, "schema": {"$ref": "./schema.json#/$defs/submission/properties/example_sha256"}}
+        ],
+        "requestBody": {"required": true, "content": {"application/zip": {"schema": {"type": "string", "format": "binary", "maxLength": 12582912}}}},
+        "responses": {
+          "201": {"description": "Durable package receipt, also on identical retry", "content": {"application/json": {"schema": {"$ref": "./schema.json#/$defs/package_receipt"}}}},
+          "default": {"description": "Safe error envelope", "content": {"application/json": {"schema": {"$ref": "./schema.json#/$defs/error"}}}}
+        }
+      }
+    },
     "/api/v1/examples": {
       "get": {
         "operationId": "listExamples",
@@ -45,7 +60,10 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "./schema.json#/$defs/submission"
+                "oneOf": [
+                  {"$ref": "./schema.json#/$defs/submission"},
+                  {"$ref": "./schema.json#/$defs/package_submission"}
+                ]
               }
             }
           }
@@ -151,6 +169,10 @@
           "200": {
             "description": "Verified attachment; source ZIP or evidence ZIP",
             "headers": {
+              "X-Content-SHA256": {
+                "description": "SHA-256 of the complete attachment, computed after evidence verification",
+                "schema": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+              },
               "Content-Disposition": {
                 "schema": {
                   "type": "string"

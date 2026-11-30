@@ -57,11 +57,13 @@ def result_for(job, *, failure=False):
     else:
         result.success.CopyFrom(
             pb.VerificationSuccess(
-                passed_test_ids=["empty", "mixed"],
+                passed_test_ids=[case.id for case in job.manifest.tests]
+                + list(job.additional_test_ids),
                 benchmarks=[
                     pb.BenchmarkMeasurement(
-                        test_id="mixed", wall_seconds=[0.01, 0.012], peak_memory_bytes=4096
+                        test_id=test_id, wall_seconds=[0.01, 0.012], peak_memory_bytes=4096
                     )
+                    for test_id in job.manifest.benchmark_test_ids
                 ],
             )
         )

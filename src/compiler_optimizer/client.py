@@ -18,6 +18,7 @@ from google.protobuf.json_format import MessageToDict, ParseDict
 from compiler_optimizer.runtime.security import is_loopback, validate_token
 from compiler_optimizer.shared.contracts import MAX_MESSAGE_BYTES
 from compiler_optimizer.shared.manifest import ContractError, require
+from compiler_optimizer.shared.strictness import encode_custom_policy
 from compiler_optimizer.shared.transfer import (
     MAX_PACKAGE_BYTES,
     MAX_TASK_ARTIFACTS,
@@ -45,9 +46,10 @@ def upload_frames(header, data):
         yield pb.PackageUploadFrame(data=data[offset : offset + TRANSFER_CHUNK_BYTES])
 
 
-def prepare_upload(package, request_file, target=""):
+def prepare_upload(package, request_file, target="", *, strictness_policy="", custom_criteria=None):
     """Persist identity before the network call so a lost receipt can be retried safely."""
     ref = content_reference(package.package_bundle)
+    custom_policy_json = encode_custom_policy(strictness_policy, custom_criteria)
     validate_reference(ref, MAX_PACKAGE_BYTES)
     path = Path(request_file)
     if path.exists() or path.is_symlink():
@@ -58,7 +60,14 @@ def prepare_upload(package, request_file, target=""):
         header = ParseDict(json.loads(data), pb.PackageUploadHeader())
         validate_upload_header(header)
         require(
-            header.package == ref and header.target == target, "request file binds another upload"
+            header.package == ref
+            and header.target == target
+            and header.strictness_policy == strictness_policy,
+            # Custom values belong to the saved submission identity as well.
+            "request file binds another upload",
+        )
+        require(
+            header.custom_policy_json == custom_policy_json, "request file binds another policy"
         )
         return header
     header = pb.PackageUploadHeader(
@@ -70,6 +79,8 @@ def prepare_upload(package, request_file, target=""):
         ),
         package=ref,
         target=target,
+        strictness_policy=strictness_policy,
+        custom_policy_json=custom_policy_json,
     )
     validate_upload_header(header)
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -119,7 +130,7 @@ def _write_selected_ir(data, report, refs, artifacts, staging):
 
 
 class OptimizerClient:
-    def __init__(self, channel, *, token="", timeout=60):
+    def __init__(self, channel, *, token="", timeout=60, status_timeout=None):
         validate_token(token)
         require(
             math.isfinite(timeout) and 0 < timeout <= MAX_TRANSFER_SECONDS, "invalid RPC timeout"
@@ -128,6 +139,11 @@ class OptimizerClient:
         self.transfer = rpc.ArtifactTransferServiceStub(channel)
         self.metadata = (("authorization", "Bearer " + token),) if token else ()
         self.timeout = timeout
+        self.status_timeout = timeout if status_timeout is None else status_timeout
+        require(
+            math.isfinite(self.status_timeout) and 0 < self.status_timeout <= timeout,
+            "invalid status RPC timeout",
+        )
 
     def submit(self, header, data):
         validate_upload_header(header)
@@ -142,10 +158,22 @@ class OptimizerClient:
         )
         return receipt
 
+    def stop(self, task_id):
+        validate_task_id(task_id)
+        result = self.coordinator.StopOptimization(
+            pb.OptimizationQuery(task_id=task_id),
+            timeout=self.status_timeout,
+            metadata=self.metadata,
+        )
+        require(result.task_id == task_id, "stop response belongs to another task")
+        return result
+
     def status(self, task_id):
         validate_task_id(task_id)
         result = self.coordinator.GetOptimizationResult(
-            pb.OptimizationQuery(task_id=task_id), timeout=self.timeout, metadata=self.metadata
+            pb.OptimizationQuery(task_id=task_id),
+            timeout=self.status_timeout,
+            metadata=self.metadata,
         )
         require(result.task_id == task_id, "status belongs to another task")
         return result
@@ -161,14 +189,14 @@ class OptimizerClient:
                 raise TimeoutError("task is still running; poll status using the same task ID")
             time.sleep(min(1, max(0, deadline - time.monotonic())))
 
-    def fetch(self, task_id, ref, destination):
+    def fetch(self, task_id, ref, destination, *, timeout=None):
         validate_task_id(task_id)
         validate_reference(ref)
         size, digest = 0, hashlib.sha256()
         with Path(destination).open("xb") as output:
             for chunk in self.transfer.DownloadArtifact(
                 pb.ArtifactRequest(task_id=task_id, artifact=ref),
-                timeout=self.timeout,
+                timeout=self.timeout if timeout is None else timeout,
                 metadata=self.metadata,
             ):
                 require(
@@ -182,6 +210,33 @@ class OptimizerClient:
         require(
             size == ref.size_bytes and digest.hexdigest() == ref.sha256, "download hash mismatch"
         )
+
+    def download_activity(self, task_id, destination):
+        """Read committed activity during execution without downloading source or binaries."""
+        validate_task_id(task_id)
+        deadline = time.monotonic() + self.timeout
+        catalog = self.transfer.ListArtifacts(
+            pb.OptimizationQuery(task_id=task_id), timeout=self.timeout, metadata=self.metadata
+        )
+        require(catalog.task_id == task_id, "activity catalog belongs to another task")
+        require(len(catalog.artifacts) <= MAX_TASK_ARTIFACTS, "activity catalog too large")
+        rows = [r for r in catalog.artifacts if r.kind in {"agent-rpc", "candidate-evaluation"}]
+        require(len(rows) <= 1000, "activity record limit exceeded")
+        refs = {}
+        for row in rows:
+            validate_reference(row.artifact)
+            prior = refs.setdefault(row.artifact.sha256, row.artifact)
+            require(prior == row.artifact, "conflicting activity metadata")
+        require(sum(r.size_bytes for r in refs.values()) <= 8 * 1024**2, "activity budget exceeded")
+        output = Path(destination)
+        (output / "artifacts").mkdir(parents=True)
+        for digest, ref in refs.items():
+            remaining = deadline - time.monotonic()
+            require(remaining > 0, "activity read deadline exceeded")
+            self.fetch(task_id, ref, output / "artifacts" / digest, timeout=remaining)
+        selected = pb.TaskArtifacts(task_id=task_id, artifacts=rows)
+        (output / "artifacts.json").write_text(json.dumps(message_json(selected)))
+        return output
 
     def download(self, task_id, destination, *, maximum_bytes=512 * 1024**2):
         """Verify a complete terminal-task snapshot before publishing a fresh output directory."""
@@ -285,7 +340,16 @@ def main(argv=None):
         "--request-file", required=True, help="Persist identity for retry after a lost receipt"
     )
     submit.add_argument("--target", default="", help="Server target; omit for native CPU")
+    submit.add_argument(
+        "--strictness",
+        choices=("strict", "balanced", "relaxed", "custom"),
+        default="",
+        help="Acceptance preset; omit to preserve operator defaults",
+    )
     submit.add_argument("--wait", action="store_true")
+    submit.add_argument(
+        "--criteria-file", help="Bounded custom criteria JSON; requires --strictness custom"
+    )
     submit.add_argument("--wait-seconds", type=float, default=600)
     status = commands.add_parser("status")
     status.add_argument("task_id")
@@ -300,7 +364,20 @@ def main(argv=None):
             client = OptimizerClient(channel, token=token, timeout=args.timeout)
             if args.command == "submit":
                 package = read_package(args.package)
-                header = prepare_upload(package, args.request_file, args.target)
+                criteria = None
+                if args.criteria_file:
+                    from compiler_optimizer.shared.strictness import decode_custom_policy
+
+                    with Path(args.criteria_file).open() as criteria_file:
+                        encoded = criteria_file.read(2049)
+                    criteria = decode_custom_policy(args.strictness, encoded)
+                header = prepare_upload(
+                    package,
+                    args.request_file,
+                    args.target,
+                    strictness_policy=args.strictness,
+                    custom_criteria=criteria,
+                )
                 print("task_id: " + header.meta.task_id, file=sys.stderr)
                 result = client.submit(header, package.package_bundle)
                 if args.wait:

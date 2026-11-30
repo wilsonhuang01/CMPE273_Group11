@@ -3,7 +3,7 @@
 /* Same input domain and output as sum-array, with two accumulators. */
 int main(void) {
     int count;
-    if (scanf("%d", &count) != 1 || count < 0 || count > 100000) {
+    if (scanf("%d", &count) != 1 || count < 0 || count > 200000) {
         return 1;
     }
     long long even = 0, odd = 0;

@@ -100,10 +100,15 @@ requires a different worker.
 
 Compiler/daemon/transport faults, unknown infrastructure failures and failed
 measurement infrastructure retry under the same source, compiler and frozen
-plans. A successful verification is reused for measurement retries. Only a batch
-whose raw record says it failed for infrastructure/measurement reasons may be
-replaced under an active lease. Completed, noisy, underpowered or program-failed
-batches cannot be resampled to obtain a favorable score. Review and planning
+plans. A successful verification is reused for measurement retries. A batch whose
+raw record reports an infrastructure/measurement failure may be replaced under
+an active lease. If infrastructure failure or lease expiry interrupted sampling
+before a report was committed, the unfinished claim becomes retryable only after
+the old lease is fenced and cleanup is confirmed for that exact lease. This
+transition is atomic with recovery bookkeeping, preserves the frozen plan, and
+keeps the existing attempt limits. No partial samples are reused. Completed,
+noisy, underpowered or program-failed batches cannot be resampled to obtain a
+favorable score. Review and planning
 outputs are reused under their original iteration budgets.
 
 ## Leases, heartbeats and idempotency

@@ -27,7 +27,11 @@ class ExamplePerformanceBackend:
             request.manifest.language == "c17"
             and set(sources) == {"main.c"}
             and hashlib.sha256(sources["main.c"]).hexdigest()
-            == "ee9733cab3f6852c98c2bfeedb2f5c50683e4a478562bb738a5ff9a2a12db8af",
+            in {
+                "ee9733cab3f6852c98c2bfeedb2f5c50683e4a478562bb738a5ff9a2a12db8af",
+                # Expanded 200,000-element example.
+                "184d1330d669d078f9a8a8f156ac3a3dc809ec757ea810d5da962deb656bfe1f",
+            },
             "starter agent supports only the original sum-array example; supply a patch backend",
         )
         return json.dumps(

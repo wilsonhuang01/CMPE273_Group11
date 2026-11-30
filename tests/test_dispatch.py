@@ -455,10 +455,37 @@ def test_claim_is_renewed_while_long_work_runs(submitted, monkeypatch):
         broker_factory=lambda: CohortBroker(repo),
         recovery_factory=lambda *_: None,
     )
+    # Advance the database clock only after the renewal thread has caught up.
+    # A short real-time lease can expire on a busy CI runner before it is scheduled.
+    now = [time.time_ns() // 1_000_000]
+    monkeypatch.setattr(repo, "dispatch_now", lambda db: now[0])
+    renewed = threading.Condition()
+    expiries = []
+    original_renew = repo.renew_execution_claim
+
+    def record_renewal(claim, lease_ms):
+        result = original_renew(claim, lease_ms)
+        with renewed:
+            if result:
+                expiries.append(claim["expires_ms"])
+            renewed.notify_all()
+        return result
+
+    monkeypatch.setattr(repo, "renew_execution_claim", record_renewal)
     original = worker._execute
 
     def slow(task_id, stop):
-        time.sleep(1.6)  # Longer than the lease: only renewal keeps the claim alive.
+        initial_expiry = repo.dispatch_claims()[0]["expires_ms"]
+        for elapsed in (600, 1200):
+            now[0] = initial_expiry - worker.lease_ms + elapsed
+            expected_expiry = now[0] + worker.lease_ms
+            with renewed:
+                assert renewed.wait_for(
+                    lambda expected=expected_expiry: bool(expiries) and expiries[-1] >= expected,
+                    timeout=10,
+                ), "dispatcher did not renew the active claim"
+        # Work has outlived the original lease, but the renewed claim excludes takeover.
+        assert now[0] > initial_expiry
         assert repo.claim_execution("intruder", backend="local", lease_ms=50) is None
         original(task_id, stop)
 
@@ -502,3 +529,78 @@ def test_dispatch_concurrency_is_limited_to_unshared_local_workers():
         )
     with pytest.raises(ValueError, match="DISPATCH_LEASE_SECONDS"):
         Settings.from_env("coordinator", {"DISPATCH_LEASE_SECONDS": "301"})
+
+
+def test_automatic_candidate_loop_freezes_try_limit_and_stops_after_improvement(submitted):
+    repo, runner, request = submitted
+    settings = Settings.from_env("coordinator", {"CANDIDATE_MAX_TRIES": "4"})
+    config = {**default_workflow(), "debate_policy": json.loads(settings.debate_policy_json)}
+    repo.save_submission(request, execution=config)
+    worker = dispatcher(repo, runner)
+    assert worker.run_once()
+    task = request.meta.task_id
+    report = repo.selection_report(task)[1]
+    assert report["status"] == "selected"
+    assert len(repo.list_proposals(task)) == 1
+    assert len(repo.get_selection_session(task)["members"]) == 4
+    assert repo.debate_run(task)["policy"]["max_rounds"] == 4
+    assert repo.get_execution(task)["finished"]
+    final_key = repo.debate_run(task)["final_report_key"]
+    with repo._transaction(write=False) as db:
+        final = json.loads(repo.artifacts.get(repo._ref(db, final_key)))
+    assert final["reason"] == "search_verification_only" and not final["cases"]
+
+
+def test_force_stop_revokes_claim_and_cannot_be_requeued(submitted):
+    repo, runner, request = submitted
+    enqueue(repo, request)
+    task = request.meta.task_id
+    claim = repo.claim_execution("owner", backend="local", lease_ms=60_000)
+    service = CoordinatorService(repo)
+    result = service.StopOptimization(pb.OptimizationQuery(task_id=task), Mock())
+    assert result.status == "failed"
+    assert json.loads(result.report_json)["reason"] == "user_stopped"
+    assert repo.get_execution(task)["finished"] == 1
+    assert not repo.renew_execution_claim(claim, 60_000)
+    authority = DISPATCH_CLAIM.set(claim)
+    try:
+        with pytest.raises(ClaimLost):
+            repo.checkpoint_execution(task, "optimizing")
+    finally:
+        DISPATCH_CLAIM.reset(authority)
+    assert service.StopOptimization(pb.OptimizationQuery(task_id=task), Mock()) == result
+    assert not dispatcher(repo, runner).run_once()
+
+
+def test_force_stop_preserves_completed_task(submitted):
+    repo, runner, request = submitted
+    enqueue(repo, request)
+    assert dispatcher(repo, runner).run_once()
+    service = CoordinatorService(repo)
+    query = pb.OptimizationQuery(task_id=request.meta.task_id)
+    before = service.GetOptimizationResult(query, Mock())
+    assert service.StopOptimization(query, Mock()) == before
+
+
+def test_force_stop_signals_active_work_and_cleans_sandboxes(submitted, monkeypatch):
+    repo, runner, request = submitted
+    enqueue(repo, request)
+    worker = dispatcher(repo, runner)
+    entered, stopped = threading.Event(), threading.Event()
+    cleanup = Mock()
+    monkeypatch.setattr(worker, "_cleanup", cleanup)
+
+    def active(task_id, stop):
+        entered.set()
+        assert stop.wait(3)
+        stopped.set()
+
+    monkeypatch.setattr(worker, "_execute", active)
+    with ThreadPoolExecutor() as pool:
+        run = pool.submit(worker.run_once)
+        assert entered.wait(3)
+        repo.force_stop_execution(request.meta.task_id)
+        assert stopped.wait(3)
+        assert run.result(timeout=3)
+    cleanup.assert_called_with(request.meta.task_id)
+    assert repo.get_execution(request.meta.task_id)["error_code"] == "user_stopped"
