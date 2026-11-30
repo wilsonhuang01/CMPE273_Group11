@@ -197,6 +197,48 @@ def test_retained_result_uses_immutable_report_and_separates_candidate_measureme
     assert "secret/raw-text" not in json.dumps(task)
 
 
+@pytest.mark.parametrize("objective", ["runtime", "memory"])
+def test_measurement_variability_statistics_and_frozen_limits_are_exposed(snapshot, objective):
+    from compiler_optimizer.shared.benchmarking import BenchmarkPlan
+
+    s = snapshot
+    plan = BenchmarkPlan(
+        schema_version=2, objective=objective, repetitions=7, maximum_relative_mad=0.1
+    )
+    s["benchmark"]["plan"] = s["put"](json.loads(plan.encode()))
+    s["raw"]["cases"]["mixed"]["pairs"] = [s["raw"]["cases"]["mixed"]["pairs"][0]] * 7
+    s["benchmark"]["raw"] = s["put"](s["raw"])
+    values = s["benchmark"]["analysis"]["cases"]["mixed"]
+    values.update(
+        baseline_relative_mad=0.025,
+        candidate_relative_mad=0.138,
+        baseline_median_memory_bytes=1048576,
+        candidate_median_memory_bytes=1048576,
+        median_relative_gain=0.01,
+        wins_above_minimum_gain=1,
+        one_sided_sign_p=0.99,
+        reasons=["unstable_runtime", "secret/raw-text"],
+    )
+    if objective == "memory":
+        values.update(memory_relative_mad=0.02, runtime_regression_upper_bound=-0.03)
+    s["row"]["benchmark_report"] = s["put"](s["benchmark"])
+    s["publish"]()
+    task = s["adapter"].get_task(s["task_id"])
+    validate("task", task)
+    measured = task["result"]["candidates"][0]["measurements"][0]
+    assert measured["runtime_variability"]["candidate"] == pytest.approx(13.8)
+    assert measured["median_memory"]["candidate"] == 1024
+    details = measured["benchmark_details"]
+    assert details["objective"] == objective
+    assert details["maximum_relative_mad"] == 0.1
+    assert details["minimum_sample_seconds"] == 0.0005
+    assert details["median_gain_lower_bound"] == -0.1
+    assert details["reasons"] == ["unstable_runtime"]
+    assert details["workload_passed"] is False
+    assert details["memory_relative_mad"] == (0.02 if objective == "memory" else None)
+    assert "secret/raw-text" not in json.dumps(task)
+
+
 def test_selected_candidate_and_source_preview(snapshot):
     snapshot["row"].update(state="eligible", reasons=[])
     snapshot["benchmark"]["analysis"]["qualified"] = True
@@ -606,3 +648,146 @@ def test_version_two_is_not_accepted_for_unrelated_evidence(snapshot):
     s["publish"]()
     with pytest.raises(ValueError, match="unsupported evidence version"):
         Evidence(s["root"], s["task_id"]).read(ref)
+
+
+@pytest.mark.parametrize(
+    "reason,expected",
+    [
+        ("duplicate_patch_no_progress", "duplicate_patch_no_progress"),
+        ("time_budget_exhausted", "time_budget_exhausted"),
+        ("no_actionable_progress", "no_actionable_progress"),
+        ("recovery_terminal", "recovery_terminal"),
+        ("unknown_internal_error", "assessment_failed"),
+        ("raw/private/error", "assessment_failed"),
+    ],
+)
+def test_failed_assessment_exposes_known_reason_from_verified_evidence(snapshot, reason, expected):
+    row = snapshot["row"]
+    row.update(reasons=["assessment_failed"], role="memory")
+    row.pop("correctness_report")
+    row.pop("benchmark_report")
+    row["evaluation"] = snapshot["put"](
+        {
+            "schema_version": 1,
+            "task_id": snapshot["task_id"],
+            "proposal_id": snapshot["proposal_id"],
+            "reason": reason,
+            "attempted": True,
+            "message": "private diagnostic text",
+        }
+    )
+    snapshot["publish"]()
+    task = snapshot["adapter"].get_task(snapshot["task_id"])
+    validate("task", task)
+    candidate = task["result"]["candidates"][0]
+    assert candidate["reasons"] == [expected]
+    assert candidate["checks"] == []
+    assert candidate["measurements"] == []
+    assert "private diagnostic text" not in json.dumps(task)
+    # The persisted report remains untouched; older runs gain the same explanation.
+    assert snapshot["row"]["reasons"] == ["assessment_failed"]
+
+
+def test_specific_assessment_reason_requires_matching_proposal(snapshot):
+    row = snapshot["row"]
+    row.update(reasons=["assessment_failed"])
+    row["evaluation"] = snapshot["put"](
+        {
+            "schema_version": 1,
+            "task_id": snapshot["task_id"],
+            "proposal_id": str(uuid4()),
+            "reason": "duplicate_patch_no_progress",
+        }
+    )
+    snapshot["publish"]()
+    with pytest.raises(ContractError, match="evaluation proposal mismatch"):
+        snapshot["adapter"].get_task(snapshot["task_id"])
+
+
+@pytest.mark.parametrize("version", [None, 1])
+@pytest.mark.parametrize(
+    "reason,expected",
+    [
+        ("confirmed_program_crash", "confirmed_program_crash"),
+        ("invalid_worker_evidence", "invalid_worker_evidence"),
+        ("infrastructure_attempts_exhausted", "infrastructure_attempts_exhausted"),
+        ("unknown_internal_failure", "recovery_terminal"),
+    ],
+)
+def test_completed_task_accepts_terminal_recovery_receipt_without_attempt_timeline(
+    snapshot, version, reason, expected
+):
+    s = snapshot
+    evaluation = {
+        "task_id": s["task_id"],
+        "proposal_id": s["proposal_id"],
+        "reason": "recovery_terminal",
+        "recovery": {
+            "schema_version": 1,
+            "task_id": s["task_id"],
+            "proposal_id": s["proposal_id"],
+            "recovery_job_id": str(uuid4()),
+            "attempts": 2,
+            "reason": reason,
+            "blacklist_key": "private/internal/key",
+        },
+    }
+    if version is not None:
+        evaluation["schema_version"] = version
+    row = s["row"]
+    row.update(reasons=["assessment_failed"], role="memory")
+    row.pop("correctness_report")
+    row.pop("benchmark_report")
+    row["evaluation"] = s["put"](evaluation, "candidate-evaluation", s["proposal_id"])
+    s["publish"]()
+    response = TestClient(create_app(s["adapter"])).get(f"/api/v1/tasks/{s['task_id']}")
+    assert response.status_code == 200, response.text
+    task = response.json()
+    validate("task", task)
+    assert task["state"] == "completed"
+    assert task["result"]["outcome"] == "baseline_retained"
+    assert task["result"]["candidates"][0]["reasons"] == [expected]
+    assert task["recovery_events"] == []  # A count cannot supply worker IDs or timestamps.
+    assert "private/internal/key" not in response.text
+
+
+@pytest.mark.parametrize("change", ["task_id", "proposal_id", "attempts"])
+def test_terminal_recovery_receipt_rejects_mismatched_identity_or_count(snapshot, change):
+    s = snapshot
+    record = {
+        "schema_version": 1,
+        "task_id": s["task_id"],
+        "proposal_id": s["proposal_id"],
+        "recovery_job_id": str(uuid4()),
+        "attempts": 2,
+        "reason": "confirmed_program_crash",
+    }
+    record[change] = -1 if change == "attempts" else str(uuid4())
+    s["put"](
+        {
+            "task_id": s["task_id"],
+            "proposal_id": s["proposal_id"],
+            "reason": "recovery_terminal",
+            "recovery": record,
+        },
+        "candidate-evaluation",
+        s["proposal_id"],
+    )
+    s["publish"]()
+    with pytest.raises(ContractError, match="invalid terminal recovery receipt"):
+        Evidence(s["root"], s["task_id"]).activity()
+
+
+@pytest.mark.parametrize("version,reason", [(None, "unknown_failure"), (2, "recovery_terminal")])
+def test_failure_evidence_compatibility_does_not_accept_unknown_formats(snapshot, version, reason):
+    record = {
+        "task_id": snapshot["task_id"],
+        "proposal_id": snapshot["proposal_id"],
+        "reason": reason,
+    }
+    if version is not None:
+        record["schema_version"] = version
+    ref = snapshot["put"](record)
+    snapshot["publish"]()
+    with pytest.raises(ValueError, match="unsupported evidence version"):
+        Evidence(snapshot["root"], snapshot["task_id"]).read(ref, abstention=True)

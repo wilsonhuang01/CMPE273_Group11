@@ -12,6 +12,7 @@ import grpc
 import pytest
 from jsonschema import Draft202012Validator
 from test_dispatch import dispatcher
+from test_strictness import custom_criteria
 from test_transfer import TOKEN, running_service
 
 from compiler_optimizer.shared.manifest import ContractError
@@ -81,6 +82,99 @@ def test_http_submission_and_read_contracts(setup):
     assert task.json()["state"] == "queued"
     assert rpc.submit.call_count == 1
     assert reply.headers["cache-control"] == "no-store"
+
+
+def test_http_strictness_is_bound_to_saved_request_and_rpc_header(setup):
+    adapter, rpc = setup
+    http = TestClient(create_app(adapter))
+    body = {**submission(adapter), "strictness_policy": "relaxed"}
+    validate("submission", body)
+    assert http.post("/api/v1/tasks", json=body).status_code == 202
+    assert rpc.submit.call_args.args[0].strictness_policy == "relaxed"
+    assert (
+        http.post("/api/v1/tasks", json={**body, "strictness_policy": "strict"}).status_code == 409
+    )
+    assert (
+        http.post("/api/v1/tasks", json={**body, "strictness_policy": "unchecked"}).status_code
+        == 400
+    )
+
+
+@pytest.mark.parametrize("preset", ["strict", "balanced", "relaxed", "custom"])
+def test_http_strictness_is_frozen_and_reported_through_real_rpc(setup, monkeypatch, preset):
+    adapter, _ = setup
+    with running_service(adapter.settings.ledger.parent / "policy-rpc") as (repo, _, _, _, _, port):
+        monkeypatch.setenv("WEB_TEST_TOKEN", TOKEN)
+        settings = replace(
+            adapter.settings, endpoint=f"127.0.0.1:{port}", token_env="WEB_TEST_TOKEN"
+        )
+        record = json.loads(settings.capability.read_text())
+        record["configuration"]["coordinator_endpoint"] = settings.endpoint
+        record["native_capability"]["target"] = "linux-x86_64"
+        settings.capability.write_text(json.dumps(record))
+        adapter = Adapter(settings)
+        http = TestClient(create_app(adapter))
+        body = {**submission(adapter), "target": "linux-x86_64", "strictness_policy": preset}
+        if preset == "custom":
+            body["strictness_criteria"] = custom_criteria()
+        validate("submission", body)
+        response = http.post("/api/v1/tasks", json=body)
+        assert response.status_code == 202, response.text
+        task = http.get(response.json()["status_url"])
+        assert task.status_code == 200, task.text
+        validate("task", task.json())
+        assert task.json()["acceptance_policy"]["preset"] == preset
+        frozen = repo.get_execution(body["request_id"])["configuration"]
+        assert (
+            task.json()["acceptance_policy"]["maximum_relative_mad"]
+            == frozen["benchmark_plan"]["maximum_relative_mad"]
+        )
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"strictness_policy": "custom"},
+        {"strictness_policy": "balanced", "strictness_criteria": custom_criteria()},
+        {
+            "strictness_policy": "custom",
+            "strictness_criteria": {**custom_criteria(), "variability_percent": "<script>"},
+        },
+        {
+            "strictness_policy": "custom",
+            "strictness_criteria": {**custom_criteria(), "significance_percent": 100},
+        },
+        {
+            "strictness_policy": "custom",
+            "strictness_criteria": {**custom_criteria(), "variability_percent": True},
+        },
+        {"strictness_policy": "custom", "strictness_criteria": {**custom_criteria(), "unknown": 1}},
+    ],
+)
+def test_invalid_custom_policy_fails_before_rpc(setup, change):
+    adapter, rpc = setup
+    http = TestClient(create_app(adapter))
+    response = http.post("/api/v1/tasks", json={**submission(adapter), **change})
+    assert response.status_code == 400
+    rpc.submit.assert_not_called()
+
+
+def test_duplicate_custom_fields_are_rejected_before_rpc(setup):
+    adapter, rpc = setup
+    http = TestClient(create_app(adapter))
+    body = {
+        **submission(adapter),
+        "strictness_policy": "custom",
+        "strictness_criteria": custom_criteria(),
+    }
+    encoded = json.dumps(body).replace(
+        '"variability_percent": 20', '"variability_percent": 20, "variability_percent": 80'
+    )
+    response = http.post(
+        "/api/v1/tasks", content=encoded, headers={"content-type": "application/json"}
+    )
+    assert response.status_code == 400
+    rpc.submit.assert_not_called()
 
 
 def test_browser_assets_and_permalink_do_not_submit(setup):
@@ -300,3 +394,58 @@ def test_cancel_reports_missing_backend_rpc_as_incompatible(setup):
     assert response.status_code == 503
     assert response.json()["error"]["code"] == "incompatible_backend"
     assert response.json()["error"]["retryable"] is False
+
+
+@pytest.mark.parametrize(
+    "example_id",
+    [
+        "sum-array",
+        "dot-product",
+        "array-stats",
+        "matrix-multiply",
+        "prefix-sum",
+        "histogram",
+        "insertion-sort",
+        "linear-search",
+        "convolution",
+        "sum-array-slow",
+        "prefix-sum-slow",
+        "distinct-count-slow",
+        "inversion-count-slow",
+    ],
+)
+def test_catalog_examples_submit_the_selected_package(setup, example_id):
+    adapter, rpc = setup
+    http = TestClient(create_app(adapter))
+    catalog = http.get("/api/v1/examples").json()
+    validate("examples", catalog)
+    assert {item["id"] for item in catalog["examples"]} == {
+        "sum-array",
+        "dot-product",
+        "array-stats",
+        "matrix-multiply",
+        "prefix-sum",
+        "histogram",
+        "insertion-sort",
+        "linear-search",
+        "convolution",
+        "sum-array-slow",
+        "prefix-sum-slow",
+        "distinct-count-slow",
+        "inversion-count-slow",
+    }
+    example = next(item for item in catalog["examples"] if item["id"] == example_id)
+    package = read_package(ROOT / "examples" / example_id)
+    assert example["sources"] == [{"name": "main.c", "text": package.sources["main.c"].decode()}]
+    body = {
+        "schema_version": 1,
+        "request_id": str(uuid4()),
+        "example_id": example_id,
+        "example_sha256": example["example_sha256"],
+        "target": example["target"],
+    }
+    validate("submission", body)
+    assert http.post("/api/v1/tasks", json=body).status_code == 202
+    assert rpc.submit.call_args.args[1] == package.package_bundle
+    assert http.post("/api/v1/tasks", json=body).status_code == 202
+    assert rpc.submit.call_args.args[1] == package.package_bundle

@@ -510,3 +510,221 @@ def test_heartbeat_rpc_accepts_duplicates_and_rejects_unknown_workers(tmp_path):
                 assert failure.value.code() == grpc.StatusCode.NOT_FOUND
         finally:
             server.stop(0).wait()
+
+
+def test_expired_benchmark_retries_after_cleanup_without_repeating_verification(tmp_path):
+    repo, first, _, task, broker, recovery, coordinator, _ = setup(tmp_path)
+    offset_ms = [0]
+    repo.recovery_clock_ms = lambda: time.time_ns() // 1_000_000 + offset_ms[0]
+    release, returned = threading.Event(), threading.Event()
+    environment = first.benchmark_environment
+    cleanup = []
+
+    def stalled_environment(cpu):
+        # begin_measurement has committed, but no benchmark report exists yet.
+        offset_ms[0] += int(recovery.policy.attempt_timeout_seconds * 1000) + 1
+        try:
+            assert release.wait(30)
+            return environment(cpu)
+        finally:
+            returned.set()
+
+    first.benchmark_environment = stalled_environment
+
+    def confirm_cleanup(token):
+        with repo._transaction(write=False) as db:
+            claim = db.execute(
+                "SELECT * FROM measurement_claims WHERE task_id=?", (task,)
+            ).fetchone()
+            assert claim["state"] == "running" and claim["lease_token"] == token
+        cleanup.append(token)
+        return True
+
+    first.cancel_recovery_attempt = confirm_cleanup
+    try:
+        audit = coordinator.run(task, agents=["performance"])
+        assert audit["status"] == "selected", audit
+        proposal = repo.list_proposals(task)[0]
+        attempts = repo.recovery_attempts(task, proposal.proposal_id)
+        assert [a["status"] for a in attempts] == ["lease_expired", "completed"]
+        assert attempts[0]["worker_id"] != attempts[1]["worker_id"]
+        assert cleanup and not broker.deadletters
+        results = [r for r in repo.list_results(task) if r.WhichOneof("subject") == "proposal_id"]
+        assert len(results) == 1 and results[0].WhichOneof("outcome") == "success"
+        reports = repo.list_benchmarks(task)
+        assert len(reports) == 1  # No partial samples from the expired attempt were reused.
+        with repo._transaction(write=False) as db:
+            claim = db.execute(
+                "SELECT * FROM measurement_claims WHERE task_id=?", (task,)
+            ).fetchone()
+            assert claim["state"] == "completed" and claim["attempts"] == 2
+        release.set()
+        assert returned.wait(2)
+        time.sleep(0.1)
+        assert repo.list_benchmarks(task) == reports  # The old lease cannot publish a late report.
+    finally:
+        release.set()
+
+
+@pytest.mark.parametrize("cleanup_confirmed", [True, False])
+def test_unreported_measurement_infrastructure_failure_needs_confirmed_cleanup(
+    tmp_path, cleanup_confirmed
+):
+    repo, first, second, task, broker, _, coordinator, _ = setup(tmp_path)
+
+    def disconnected(cpu):
+        # A host error can interrupt measurement before a failed report is committed.
+        raise OSError("measurement process disconnected")
+
+    first.benchmark_environment = disconnected
+    first.cancel_recovery_attempt = lambda token: cleanup_confirmed
+    second.cancel_recovery_attempt = lambda token: cleanup_confirmed
+    audit = coordinator.run(task, agents=["performance"])
+    assert audit["status"] == ("selected" if cleanup_confirmed else "retained_baseline"), audit
+    proposal = repo.list_proposals(task)[0]
+    assert (
+        len([r for r in repo.list_results(task) if r.WhichOneof("subject") == "proposal_id"]) == 1
+    )
+    assert len(repo.list_benchmarks(task)) == (1 if cleanup_confirmed else 0)
+    if cleanup_confirmed:
+        assert not broker.deadletters
+    else:
+        assert broker.deadletters[0][1] == "sandbox_cleanup_unconfirmed"
+    with repo._transaction(write=False) as db:
+        claim = db.execute(
+            "SELECT * FROM measurement_claims WHERE task_id=? AND proposal_id=?",
+            (task, proposal.proposal_id),
+        ).fetchone()
+        assert claim["state"] == ("completed" if cleanup_confirmed else "running")
+        assert claim["attempts"] == (2 if cleanup_confirmed else 1)
+
+
+@pytest.mark.parametrize("maximum_attempts", [2, 3])
+def test_expired_measurement_cleanup_matches_lease_and_respects_retry_budget(
+    tmp_path, maximum_attempts
+):
+    from test_execution_entrypoints import pending
+
+    from compiler_optimizer.shared.benchmarking import BenchmarkPlan
+    from compiler_optimizer.workers.verify import run_verification
+
+    values = setup(tmp_path)
+    repo, runner, _, task, _, _, _, _ = values
+    proposal = pending(values)
+    with repo._transaction() as db:
+        db.execute("DELETE FROM pipeline_runs WHERE task_id=?", (task,))
+        db.execute("DELETE FROM selection_sessions WHERE task_id=?", (task,))
+    verified = run_verification(repo, task, proposal.proposal_id, runner)
+    clock = [100000]
+    repo.recovery_clock_ms = lambda: clock[0]
+    repo.ensure_recovery_job(
+        proposal,
+        {"test": "interrupted measurement"},
+        repo.artifacts.put(policy(maximum_attempts=maximum_attempts).encode()),
+    )
+    # Model a previously consumed verification attempt; this claim consumes attempt two.
+    with repo._transaction() as db:
+        db.execute("UPDATE recovery_jobs SET attempt=1 WHERE task_id=?", (task,))
+    worker, incarnation = str(uuid4()), str(uuid4())
+    repo.register_recovery_worker(task, worker, incarnation)
+    repo.report_worker_heartbeat(
+        pb.WorkerHeartbeat(
+            meta=metadata(""),
+            worker_id=worker,
+            incarnation_id=incarnation,
+            sequence=1,
+            state=pb.IDLE,
+            targets=["linux-x86_64"],
+        )
+    )
+    lease = repo.claim_recovery_job(task, proposal.proposal_id, worker, incarnation, {"worker": 1})
+    plan_ref = repo.artifacts.put(BenchmarkPlan().encode())
+    with repo.execution_lease(lease):
+        repo.begin_measurement(task, verified.job_id, verified.attempt, plan_ref)
+        with pytest.raises(StateError, match="cannot resample"):
+            repo.begin_measurement(task, verified.job_id, verified.attempt, plan_ref)
+
+    def measurement_state():
+        with repo._transaction(write=False) as db:
+            return dict(
+                db.execute(
+                    "SELECT * FROM measurement_claims WHERE task_id=? AND proposal_id=?",
+                    (task, proposal.proposal_id),
+                ).fetchone()
+            )
+
+    clock[0] += 1000
+    assert repo.expire_recovery_lease(task, proposal.proposal_id)
+    assert measurement_state()["state"] == "running"
+    repo.confirm_recovery_cleanup(task, proposal.proposal_id, str(uuid4()))
+    assert measurement_state()["state"] == "running"
+    assert (
+        repo.get_recovery_job(task, proposal.proposal_id)["cleanup_token"] == lease["lease_token"]
+    )
+    repo.confirm_recovery_cleanup(task, proposal.proposal_id, lease["lease_token"])
+    assert measurement_state()["state"] == (
+        "retryable" if maximum_attempts > lease["attempt"] else "running"
+    )
+    assert measurement_state()["plan_key"] == plan_ref.key
+    with pytest.raises(LeaseLost), repo.execution_lease(lease):
+        pass
+    if maximum_attempts == lease["attempt"]:
+        assert repo.get_recovery_job(task, proposal.proposal_id)["state"] == "exhausted"
+        return
+    clock[0] += 100
+    replacement, replacement_incarnation = str(uuid4()), str(uuid4())
+    repo.register_recovery_worker(task, replacement, replacement_incarnation)
+    repo.report_worker_heartbeat(
+        pb.WorkerHeartbeat(
+            meta=metadata(""),
+            worker_id=replacement,
+            incarnation_id=replacement_incarnation,
+            sequence=1,
+            state=pb.IDLE,
+            targets=["linux-x86_64"],
+        )
+    )
+    newer = repo.claim_recovery_job(
+        task, proposal.proposal_id, replacement, replacement_incarnation, {"worker": 1}
+    )
+    with repo.execution_lease(newer):
+        changed_plan = repo.artifacts.put(BenchmarkPlan(seed=274).encode())
+        with pytest.raises(ContractError, match="plan is frozen"):
+            repo.begin_measurement(task, verified.job_id, verified.attempt, changed_plan)
+        repo.begin_measurement(task, verified.job_id, verified.attempt, plan_ref)
+        # A repeated old cleanup confirmation cannot release the replacement's claim.
+        repo.confirm_recovery_cleanup(task, proposal.proposal_id, lease["lease_token"])
+        assert measurement_state()["state"] == "running"
+        assert measurement_state()["lease_token"] == newer["lease_token"]
+        assert measurement_state()["attempts"] == 2
+
+
+def test_completed_benchmark_survives_lease_loss_without_resampling(tmp_path, monkeypatch):
+    repo, _, second, task, broker, recovery, coordinator, _ = setup(tmp_path)
+    offset_ms = [0]
+    repo.recovery_clock_ms = lambda: time.time_ns() // 1_000_000 + offset_ms[0]
+    finish = repo.finish_recovery_attempt
+    interrupted = []
+
+    def lose_lease_after_benchmark(lease, outcome_ref):
+        if not interrupted:
+            reports = repo.list_benchmarks(task)
+            assert len(reports) == 1
+            interrupted.extend(reports)
+            offset_ms[0] += int(recovery.policy.attempt_timeout_seconds * 1000) + 1
+            raise LeaseLost("worker lost after benchmark commit")
+        return finish(lease, outcome_ref)
+
+    monkeypatch.setattr(repo, "finish_recovery_attempt", lose_lease_after_benchmark)
+    audit = coordinator.run(task, agents=["performance"])
+    assert audit["status"] == "selected", audit
+    proposal = repo.list_proposals(task)[0]
+    assert [a["status"] for a in repo.recovery_attempts(task, proposal.proposal_id)] == [
+        "lease_expired",
+        "completed",
+    ]
+    assert repo.list_benchmarks(task) == interrupted
+    assert not second.events and not broker.deadletters
+    with repo._transaction(write=False) as db:
+        claim = db.execute("SELECT * FROM measurement_claims WHERE task_id=?", (task,)).fetchone()
+        assert claim["state"] == "completed" and claim["attempts"] == 1

@@ -77,6 +77,100 @@
         </section>
         <form id="submission-form" class="run-section">
           <p class="eyebrow">2 · Run optimization</p>
+          <label for="strictness">Acceptance strictness</label>
+          <select id="strictness" aria-describedby="strictness-description">
+            <option value="strict">Strict — lower variability and stronger evidence</option>
+            <option value="balanced" selected>Balanced — current acceptance settings</option>
+            <option value="relaxed">Relaxed — tolerate more noise and smaller gains</option>
+            <option value="custom">Custom — enter your own criteria</option>
+          </select>
+          <p id="strictness-description" class="muted">Balances measurement stability with meaningful improvements for everyday runs. Correctness and required reviews always apply.</p>
+          <section class="policy-guide" aria-labelledby="policy-guide-title">
+            <h3 id="policy-guide-title">Policy explanations and criteria</h3>
+            <p class="muted">The selected policy opens below. Expand another to compare its criteria.</p>
+            <details id="policy-strict" class="policy-card">
+              <summary>Strict · Strongest evidence</summary>
+              <p>Use when you prefer to keep the original unless measurements are especially stable and the improvement is substantial. Useful for conservative comparisons on a quiet worker.</p>
+              <dl class="policy-criteria">
+                <dt>Maximum measurement variability</dt><dd>10%</dd>
+                <dt>Minimum gain in the agent’s objective</dt><dd>Greater than 10%</dd>
+                <dt>Maximum memory regression</dt><dd>2%</dd>
+                <dt>Maximum runtime regression for memory-focused proposals</dt><dd>2%</dd>
+                <dt>Minimum median runtime of each program</dt><dd>0.5 ms</dd>
+                <dt>Significance level before comparison adjustments</dt><dd>2.5%</dd>
+                <dt>Minimum combined weighted gain</dt><dd>Greater than 2%</dd>
+              </dl>
+            </details>
+            <details id="policy-balanced" class="policy-card" open>
+              <summary>Balanced · Default</summary>
+              <p>Use for everyday runs. It allows moderate variation while requiring a meaningful gain and statistical evidence. A large speedup can still be rejected if variability exceeds the policy limit.</p>
+              <dl class="policy-criteria">
+                <dt>Maximum measurement variability</dt><dd>15%</dd>
+                <dt>Minimum gain in the agent’s objective</dt><dd>Greater than 5%</dd>
+                <dt>Maximum memory regression</dt><dd>5%</dd>
+                <dt>Maximum runtime regression for memory-focused proposals</dt><dd>5%</dd>
+                <dt>Minimum median runtime of each program</dt><dd>0.5 ms</dd>
+                <dt>Significance level before comparison adjustments</dt><dd>5%</dd>
+                <dt>Minimum combined weighted gain</dt><dd>Greater than 1%</dd>
+              </dl>
+            </details>
+            <details id="policy-relaxed" class="policy-card">
+              <summary>Relaxed · More tolerant</summary>
+              <p>Use for exploratory runs or short programs with noisier timings. It tolerates more variation and smaller gains, making candidates more likely to qualify. It accepts weaker statistical evidence, so an apparent gain is less certain to repeat.</p>
+              <dl class="policy-criteria">
+                <dt>Maximum measurement variability</dt><dd>30%</dd>
+                <dt>Minimum gain in the agent’s objective</dt><dd>Greater than 3%</dd>
+                <dt>Maximum memory regression</dt><dd>10%</dd>
+                <dt>Maximum runtime regression for memory-focused proposals</dt><dd>10%</dd>
+                <dt>Minimum median runtime of each program</dt><dd>0.5 ms</dd>
+                <dt>Significance level before comparison adjustments</dt><dd>10%</dd>
+                <dt>Minimum combined weighted gain</dt><dd>Greater than 0.5%</dd>
+              </dl>
+            </details>
+            <details id="policy-custom" class="policy-card" hidden>
+              <summary>Custom · Your criteria</summary>
+              <p>Choose acceptance thresholds for this run. Higher variability and regression allowances, lower gain thresholds, and higher significance levels generally make acceptance easier. Correctness and required reviews remain mandatory.</p>
+              <p>Use plain decimal numbers with at most six decimal places. Enter percentages as percentages and runtime in milliseconds. Expressions, scientific notation, separators, and unit symbols are not accepted.</p>
+              <fieldset id="custom-policy-fields" disabled>
+                <legend>Custom acceptance criteria</legend>
+                <label for="custom-variability_percent">Maximum measurement variability (%)</label>
+                <input id="custom-variability_percent" type="text" inputmode="decimal" maxlength="16" value="15" required aria-describedby="range-variability_percent custom-policy-error" autocomplete="off" spellcheck="false">
+                <small id="range-variability_percent" class="muted">Allowed range: 0–100.</small>
+                <label for="custom-minimum_gain_percent">Minimum gain in the agent’s objective (%)</label>
+                <input id="custom-minimum_gain_percent" type="text" inputmode="decimal" maxlength="16" value="5" required aria-describedby="range-minimum_gain_percent custom-policy-error" autocomplete="off" spellcheck="false">
+                <small id="range-minimum_gain_percent" class="muted">Allowed range: 0.01–99.</small>
+                <label for="custom-memory_regression_percent">Maximum memory regression (%)</label>
+                <input id="custom-memory_regression_percent" type="text" inputmode="decimal" maxlength="16" value="5" required aria-describedby="range-memory_regression_percent custom-policy-error" autocomplete="off" spellcheck="false">
+                <small id="range-memory_regression_percent" class="muted">Allowed range: 0–100.</small>
+                <label for="custom-runtime_regression_percent">Maximum runtime regression for memory-focused proposals (%)</label>
+                <input id="custom-runtime_regression_percent" type="text" inputmode="decimal" maxlength="16" value="5" required aria-describedby="range-runtime_regression_percent custom-policy-error" autocomplete="off" spellcheck="false">
+                <small id="range-runtime_regression_percent" class="muted">Allowed range: 0–100.</small>
+                <label for="custom-minimum_runtime_ms">Minimum median runtime of each program (ms)</label>
+                <input id="custom-minimum_runtime_ms" type="text" inputmode="decimal" maxlength="16" value="0.5" required aria-describedby="range-minimum_runtime_ms custom-policy-error" autocomplete="off" spellcheck="false">
+                <small id="range-minimum_runtime_ms" class="muted">Allowed range: 0.001–10,000.</small>
+                <label for="custom-significance_percent">Significance level before comparison adjustments (%)</label>
+                <input id="custom-significance_percent" type="text" inputmode="decimal" maxlength="16" value="5" required aria-describedby="range-significance_percent custom-policy-error" autocomplete="off" spellcheck="false">
+                <small id="range-significance_percent" class="muted">Allowed range: 0.0001–10.</small>
+                <label for="custom-weighted_gain_percent">Minimum combined weighted gain (%)</label>
+                <input id="custom-weighted_gain_percent" type="text" inputmode="decimal" maxlength="16" value="1" required aria-describedby="range-weighted_gain_percent custom-policy-error" autocomplete="off" spellcheck="false">
+                <small id="range-weighted_gain_percent" class="muted">Allowed range: 0–99.</small>
+              </fieldset>
+              <p id="custom-policy-error" class="policy-error" role="alert" hidden></p>
+            </details>
+            <details class="policy-terms">
+              <summary>What the criteria mean</summary>
+              <dl>
+                <dt>Measurement variability</dt><dd>Typical distance from the median, divided by the median (MAD / median). This is not the difference between the fastest and slowest run. Runtime variability is checked for both programs; memory-focused proposals also check memory variability.</dd>
+                <dt>Gain in the agent’s objective</dt><dd>Runtime reduction for performance and architecture proposals; memory reduction for memory-focused proposals. Paired measurements must support a gain above the threshold. A faster median alone is insufficient.</dd>
+                <dt>Regression allowances</dt><dd>The allowed increase in memory, checked for both median and peak measurements. Memory-focused proposals also have a runtime regression limit. These allowances do not guarantee acceptance: combined gains must still pass selection.</dd>
+                <dt>Minimum median runtime</dt><dd>Both the original and candidate must run long enough to measure. The minimum is also at least 100 clock ticks, regardless of preset.</dd>
+                <dt>Significance level</dt><dd>A smaller level requires stronger statistical evidence. The benchmark and final selection adjust this level for multiple workload and candidate comparisons. This is not the probability that an individual candidate is correct.</dd>
+                <dt>Combined weighted gain</dt><dd>Final selection combines runtime and memory improvements. Default weights are 70% runtime and 30% memory; operator settings can change them. The combined gain must exceed the policy threshold with statistical support.</dd>
+              </dl>
+            </details>
+            <p class="policy-fixed">Every benchmark workload must pass. All policies retain correctness and sanitizer checks, required reviewer approval, native execution, artifact integrity, and execution limits. A more relaxed preset never guarantees selection.</p>
+            <p class="muted">Preset thresholds and custom values are fixed when you submit. Choose New run to change it; saved runs keep their original criteria.</p>
+          </section>
           <dl class="capabilities">
             <dt>Execution target</dt><dd id="target">Checking target…</dd>
             <dt>Agent backend</dt><dd id="backend">Not recorded</dd>

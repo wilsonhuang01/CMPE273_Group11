@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {DownloadController, createResultRenderer, decision, metricText, renderResults} from '../src/compiler_optimizer/web/static/results.mjs';
+import {DownloadController, createResultRenderer, decision, metricText, newestActivity, renderResults} from '../src/compiler_optimizer/web/static/results.mjs';
 
 const ID = '90093ed0-d470-4eda-a1b6-aa54173b000b';
 const bytes = new TextEncoder().encode('PK synthetic attachment');
@@ -24,6 +24,49 @@ test('decisions distinguish baseline retention, selection, rejection and failure
   assert.equal(decision({state: 'rejected'}), 'Submitted baseline rejected');
   assert.equal(decision({state: 'failed'}), 'Task failed');
   assert.equal(decision({state: 'queued'}), 'Results pending');
+});
+
+test('activities use descending start times, retain ties, and put missing times last without mutating data', () => {
+  const records = [{operation_id: 'missing'}, {operation_id: 'older', started_at_ms: 10, finished_at_ms: 100},
+    {operation_id: 'newer', started_at_ms: 20, finished_at_ms: 30},
+    {operation_id: 'tied', started_at_ms: 20}, {operation_id: 'null', started_at_ms: null}];
+  assert.deepEqual(newestActivity(records).map(row => row.operation_id), ['newer', 'tied', 'older', 'missing', 'null']);
+  assert.equal(records[0].operation_id, 'missing');
+});
+
+test('proposal measurements show variability, median memory and applicable memory evidence', () => {
+  const {root, text} = documentDouble();
+  renderResults(root, {task_id: ID, state: 'completed', result: {candidates: [{proposal_id: ID,
+    state: 'excluded', reasons: ['benchmark_not_qualified'], measurements: [{workload: 'mixed',
+      performance_qualified: false, runtime: {baseline: 12, candidate: 2, unit: 'ms', repetitions: 15},
+      runtime_variability: {baseline: 2.5, candidate: 13.8, unit: '%', repetitions: 15},
+      median_memory: {baseline: 1600, candidate: 1500, unit: 'KiB', repetitions: 15},
+      benchmark_details: {objective: 'memory', workload_passed: false, reasons: ['unstable_runtime'],
+        median_relative_gain: .1, median_gain_lower_bound: -.02, minimum_relative_improvement: .05,
+        wins_above_minimum_gain: 12, one_sided_sign_p: .01, per_case_alpha: .016,
+        maximum_relative_mad: .1, maximum_memory_regression: .05, minimum_sample_seconds: .0005,
+        memory_relative_mad: .02, runtime_regression_upper_bound: .03, maximum_runtime_regression: .05},
+    }]}]}});
+  assert.match(text(), /Runtime variability \(MAD \/ median\)/);
+  assert.match(text(), /13.8 %/);
+  assert.match(text(), /Median memory \(RSS\)/);
+  assert.match(text(), /Runtime variability exceeds the allowed limit/);
+  assert.match(text(), /One-sided lower bound: -2%/);
+  assert.match(text(), /Largest memory variability.*2%/);
+  assert.match(text(), /upper bound on runtime regression: 3%/);
+});
+
+test('run details display the saved acceptance policy and numeric thresholds', () => {
+  const {root, text} = documentDouble();
+  renderResults(root, {task_id: ID, state: 'running', acceptance_policy: {
+    preset: 'relaxed', maximum_relative_mad: .3, minimum_relative_improvement: .01,
+    minimum_weighted_gain: .005, maximum_memory_regression: .1,
+    maximum_runtime_regression: .1, minimum_sample_seconds: .00025,
+    benchmark_alpha: .1, selection_alpha: .1,
+  }});
+  assert.match(text(), /Acceptance strictness: relaxed/);
+  assert.match(text(), /Runtime variability limit: 30%/);
+  assert.match(text(), /Minimum median runtime: 0.25 ms/);
 });
 
 test('missing and nonfinite metrics are unavailable while measured zero stays zero', () => {
@@ -102,6 +145,20 @@ function documentDouble() {
   return {root, text: () => text(root)};
 }
 
+function sourceComparison(root) {
+  const details = root.children.find(node => node.className === 'source-details');
+  const columns = details.children.find(node => node.className === 'source-comparison');
+  const [left, right] = columns.children;
+  const select = right.children[0].children.find(node => node.tag === 'select');
+  return {details, columns, left, right, select, preview: right.children[1]};
+}
+function chooseSource(root, value) {
+  const view = sourceComparison(root);
+  view.select.value = value;
+  view.select.events.get('change')();
+  return view;
+}
+
 test('identical poll snapshots preserve result nodes and open source disclosures', () => {
   const {root} = documentDouble();
   const update = createResultRenderer(root);
@@ -156,7 +213,7 @@ test('active tasks show backend receipts and recovery attempts safely', () => {
     recovery_events: [{proposal_id: ID, attempt: 2, status: 'lease_expired',
       worker_id: null, started_at_ms: 1000, finished_at_ms: null}]});
   assert.match(text(), /model-v1:bedrock:test/);
-  assert.match(text(), /memory: failed/);
+  assert.match(text(), /Memory: Failed/);
   assert.ok(text().includes(`Started: ${new Date(1000).toLocaleString()}`));
   assert.ok(text().includes(`Finished: ${new Date(2250).toLocaleString()}`));
   assert.match(text(), /Time taken: 1.25 s/);
@@ -166,18 +223,24 @@ test('active tasks show backend receipts and recovery attempts safely', () => {
   assert.match(text(), /Results and downloads become available/);
 });
 
-test('source section includes rejected generated code as text and missing generation evidence', () => {
+test('source selector renders rejected code as text and explains missing previews', () => {
   const {root, text} = documentDouble();
+  const missingID = '90093ed0-d470-4eda-a1b6-aa54173b000c';
   renderResults(root, {state: 'completed', sources: {original: [], selected: [], generated: [
     {proposal_id: ID, role: 'performance', state: 'excluded',
       files: [{name: 'main.c', text: '<script>generated()</script>'}]},
-    {proposal_id: ID, role: 'memory', state: 'excluded', files: null},
+    {proposal_id: missingID, role: 'memory', state: 'excluded', files: null},
   ]}});
   assert.match(text(), /Original and selected source/);
+  assert.equal(sourceComparison(root).select.children.length, 3);
+  assert.doesNotMatch(text(), /<script>generated\(\)<\/script>/);
+  chooseSource(root, `proposal:${ID}`);
   assert.match(text(), /Generated candidate code/);
-  assert.match(text(), /Performance proposal · Not eligible for selection/);
+  assert.match(text(), /Performance proposal 1 · Not eligible for selection/);
   assert.match(text(), /<script>generated\(\)<\/script>/);
+  chooseSource(root, `proposal:${missingID}`);
   assert.match(text(), /Generated source preview unavailable/);
+  assert.doesNotMatch(text(), /<script>generated\(\)<\/script>/);
 });
 
 test('candidate loop summary shows the used budget and stop reason', () => {
@@ -193,6 +256,7 @@ test('source disclosure starts collapsed and explains a failed generation withou
     {proposal_id: ID, state: 'excluded', reasons: ['generation_failed']}],
   }, sources: {generated: [{proposal_id: ID, role: 'memory', state: 'excluded', files: null}]}});
   assert.ok(!root.children.find(element => element.className === 'source-details').open);
+  chooseSource(root, `proposal:${ID}`);
   assert.match(text(), /No candidate code was produced: generation failed/);
 });
 
@@ -234,4 +298,190 @@ test('agent activity filters receipts and preserves disclosure and filter across
   update({...task, task_id: 'another-task'});
   assert.equal(view().details.open, true);
   assert.equal(view().filter.value, 'all');
+});
+
+test('duplicate proposals explain skipped assessment in cards and generated source', () => {
+  const {root, text} = documentDouble();
+  renderResults(root, {state: 'completed', result: {candidates: [
+    {proposal_id: ID, role: 'memory', state: 'excluded',
+      reasons: ['duplicate_patch_no_progress'], checks: [], measurements: []},
+  ]}, sources: {generated: [{proposal_id: ID, role: 'memory', state: 'excluded',
+    files: [{name: 'main.c', text: 'int main(void) { return 0; }'}]}]}});
+  chooseSource(root, `proposal:${ID}`);
+  assert.match(text(), /Memory proposal\s+Skipped: duplicate code/);
+  assert.match(text(), /Memory proposal 1 · Skipped: duplicate code/);
+  assert.match(text(), /identical code to another proposal/);
+  assert.match(text(), /Checks were not run because this proposal was skipped before assessment/);
+  assert.match(text(), /Benchmarks were not run because this proposal was skipped before assessment/);
+  assert.doesNotMatch(text(), /assessment failed|No benchmark measurements recorded for this proposal/);
+});
+
+test('search limits and real assessment failures have distinct messages', () => {
+  for (const [reason, message, skipped] of [
+    ['time_budget_exhausted', /configured search time limit was reached/, true],
+    ['call_budget_exhausted', /configured limit on agent calls was reached/, true],
+    ['no_actionable_progress', /no actionable change to try next/, true],
+    ['assessment_failed', /could not complete assessment/, false],
+    ['recovery_terminal', /execution could not recover/, false],
+    ['verification_failed', /changed code failed automated verification/, false],
+  ]) {
+    const {root, text} = documentDouble();
+    renderResults(root, {state: 'completed', result: {candidates: [
+      {proposal_id: ID, role: 'memory', state: 'excluded', reasons: [reason]},
+    ]}});
+    assert.match(text(), message);
+    assert.equal(/Memory proposal\s+Skipped/.test(text()), skipped);
+    assert.equal(text().includes('Benchmarks were not run because this proposal was skipped'), skipped);
+  }
+});
+
+
+test('two-column comparison switches sources without replacing the original code', () => {
+  const {root, text} = documentDouble();
+  const original = [{name: 'main.c', text: 'original program'}];
+  const selected = [{name: 'main.c', text: 'selected program'}];
+  const secondID = '90093ed0-d470-4eda-a1b6-aa54173b000c';
+  renderResults(root, {task_id: ID, state: 'completed', sources: {original, selected, generated: [
+    {proposal_id: ID, role: 'memory', state: 'excluded', files: [
+      {name: 'main.c', text: '<script>candidate()</script>'}, {name: 'helper.h', text: '#define SIZE 10'},
+    ]},
+    {proposal_id: secondID, role: 'memory', state: 'excluded', files: [{name: 'main.c', text: 'second program'}]},
+  ]}});
+  const initial = sourceComparison(root);
+  const originalCode = initial.left.children[2];
+  assert.equal(initial.columns.children.length, 2);
+  assert.equal(initial.select.value, 'selected');
+  assert.equal(initial.select.children[0].textContent, 'Selected source');
+  assert.match(initial.select.children[1].textContent, /Memory proposal 1/);
+  assert.match(initial.select.children[2].textContent, /Memory proposal 2/);
+  assert.match(text(), /selected program/);
+  chooseSource(root, `proposal:${ID}`);
+  assert.equal(initial.left.children[2], originalCode);
+  assert.match(text(), /<script>candidate\(\)<\/script>/);
+  assert.match(text(), /#define SIZE 10/);
+  assert.doesNotMatch(text(), /selected program/);
+  chooseSource(root, `proposal:${secondID}`);
+  assert.match(text(), /second program/);
+  assert.doesNotMatch(text(), /#define SIZE 10/);
+  chooseSource(root, 'selected');
+  assert.match(text(), /selected program/);
+  assert.doesNotMatch(text(), /second program/);
+  assert.equal(initial.left.children[2], originalCode);
+});
+
+test('source choice and disclosure survive updates and reset when unavailable or changing tasks', () => {
+  const {root, text} = documentDouble();
+  const update = createResultRenderer(root);
+  const task = {task_id: ID, state: 'completed', sources: {
+    original: [{name: 'main.c', text: 'original'}], selected: [{name: 'main.c', text: 'selected'}],
+    generated: [{proposal_id: ID, role: 'memory', state: 'excluded', files: [{name: 'main.c', text: 'candidate v1'}]}],
+  }};
+  update(task);
+  const view = chooseSource(root, `proposal:${ID}`);
+  view.details.open = true;
+  update({...task, agent_activity: [{role: 'memory', operation_id: ID, status: 'completed'}]});
+  assert.equal(sourceComparison(root).details.open, true);
+  assert.equal(sourceComparison(root).select.value, `proposal:${ID}`);
+  assert.match(text(), /candidate v1/);
+  update({...task, sources: {...task.sources, generated: []}});
+  assert.equal(sourceComparison(root).select.value, 'selected');
+  assert.doesNotMatch(text(), /candidate v1/);
+  chooseSource(root, 'selected');
+  update({...task, task_id: '90093ed0-d470-4eda-a1b6-aa54173b000c'});
+  assert.equal(sourceComparison(root).details.open, false);
+  assert.equal(sourceComparison(root).select.value, 'selected');
+});
+
+test('proposal disclosures retain recorded information regardless of eligibility or duplication', () => {
+  const {root, text} = documentDouble();
+  const secondID = '90093ed0-d470-4eda-a1b6-aa54173b000c';
+  renderResults(root, {task_id: ID, state: 'completed', result: {candidates: [
+    {proposal_id: ID, role: 'performance', state: 'excluded', reasons: ['verification_failed'],
+      checks: [{name: 'correctness reviewer', outcome: 'rejected'}], measurements: []},
+    {proposal_id: secondID, role: 'memory', state: 'excluded', reasons: ['duplicate_patch_no_progress'],
+      checks: [], measurements: []},
+  ]}, agent_activity: [
+    {operation_id: ID, role: 'performance', status: 'completed', duration_ms: 1250, backend_identity: 'model-v1:test'},
+    {operation_id: `${ID}:review`, role: 'correctness', status: 'completed'},
+    {operation_id: secondID, role: 'memory', status: 'completed', duration_ms: 2400, backend_identity: 'model-v1:other'},
+  ]});
+  const cards = root.children.filter(node => node.className === 'proposal');
+  assert.equal(cards.length, 2);
+  for (const card of cards) {
+    assert.equal(card.tag, 'details');
+    assert.equal(card.open, false);
+    assert.equal(card.children[0].tag, 'summary');
+    assert.equal(card.children[1].className, 'proposal-body');
+    card.open = true;
+  }
+  assert.match(text(), /Correctness reviewer\s+rejected/);
+  assert.match(text(), /Code generation: Completed/);
+  assert.match(text(), /Time taken: 1.25 s/);
+  assert.match(text(), /Time taken: 2.4 s/);
+  assert.match(text(), /model-v1:other/);
+  assert.match(text(), /identical code to another proposal/);
+  assert.match(text(), /Checks were not run because this proposal was skipped/);
+  const textOf = node => [node.textContent, ...node.children.map(textOf)].join('\n');
+  assert.doesNotMatch(textOf(cards[0]), /model-v1:other|2.4 s/);
+  assert.doesNotMatch(textOf(cards[1]), /correctness reviewer: rejected|1.25 s/);
+});
+
+test('proposal disclosures preserve independent open states across updates and reset for a new task', () => {
+  const {root} = documentDouble();
+  const update = createResultRenderer(root);
+  const secondID = '90093ed0-d470-4eda-a1b6-aa54173b000c';
+  const task = {task_id: ID, state: 'completed', result: {candidates: [
+    {proposal_id: ID, role: 'performance', state: 'excluded', reasons: ['verification_failed']},
+    {proposal_id: secondID, role: 'memory', state: 'excluded', reasons: ['duplicate_patch_no_progress']},
+  ]}};
+  const cards = () => root.children.filter(node => node.className === 'proposal');
+  update(task);
+  cards()[0].open = true;
+  cards()[0].disclosures.get('measurements').open = true;
+  update({...task, backend: 'model'});
+  assert.equal(cards()[0].disclosures.get('measurements').open, true);
+  assert.equal(cards()[1].disclosures.get('measurements').open, false);
+  assert.deepEqual(cards().map(card => card.open), [true, false]);
+  cards()[0].open = false;
+  cards()[1].open = true;
+  update({...task, backend: 'mixed'});
+  assert.deepEqual(cards().map(card => card.open), [false, true]);
+  update({...task, task_id: secondID});
+  assert.deepEqual(cards().map(card => card.open), [false, false]);
+  assert.equal(cards()[0].disclosures.get('measurements').open, false);
+});
+
+test('proposal source links open the matching code comparison without changing the selected result', () => {
+  const {root} = documentDouble();
+  renderResults(root, {task_id: ID, state: 'completed', result: {outcome: 'baseline_retained', candidates: [
+    {proposal_id: ID, role: 'memory', state: 'excluded', reasons: ['duplicate_patch_no_progress']},
+  ]}, sources: {generated: [{proposal_id: ID, role: 'memory', state: 'excluded',
+    files: [{name: 'main.c', text: 'candidate source'}]}]}});
+  const card = root.children.find(node => node.className === 'proposal');
+  const button = card.children[1].children.find(node => node.tag === 'button');
+  assert.equal(button.type, 'button');
+  button.events.get('click')();
+  const view = sourceComparison(root);
+  assert.equal(view.details.open, true);
+  assert.equal(view.select.value, `proposal:${ID}`);
+  assert.equal(root.children[0].textContent, 'Original retained');
+});
+
+test('terminal recovery failures describe the recorded cause instead of a generic stop', () => {
+  for (const [reason, expected] of [
+    ['invalid_worker_evidence', /coordinator rejected the execution evidence/],
+    ['confirmed_program_crash', /repeated execution confirmed a program crash/],
+    ['infrastructure_attempts_exhausted', /configured recovery attempt limit/],
+    ['sandbox_cleanup_unconfirmed', /sandbox cleanup could not be confirmed/],
+  ]) {
+    const {root, text} = documentDouble();
+    renderResults(root, {task_id: ID, state: 'completed', result: {candidates: [
+      {proposal_id: ID, role: 'performance', state: 'excluded', reasons: [reason]},
+    ]}});
+    const card = root.children.find(node => node.className === 'proposal');
+    card.open = true;
+    assert.match(text(), expected);
+    assert.doesNotMatch(text(), /execution could not recover/);
+    if (reason === 'invalid_worker_evidence') assert.match(text(), /does not establish that the proposed code is incorrect/);
+  }
 });

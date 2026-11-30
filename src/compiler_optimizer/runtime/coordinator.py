@@ -123,6 +123,14 @@ class CoordinatorService(rpc.CoordinatorServiceServicer):
                 )
             if execution is not None:
                 result.stage = execution["stage"]
+                from compiler_optimizer.shared.strictness import policy_summary
+
+                result.acceptance_policy_json = json.dumps(
+                    policy_summary(
+                        execution["configuration"], task["submission"].strictness_policy
+                    ),
+                    sort_keys=True,
+                )
             if cached is not None:
                 result.report.CopyFrom(cached[0])
                 result.report_json = json.dumps(cached[1], sort_keys=True)

@@ -20,6 +20,12 @@
         },
         "target": {
           "$ref": "#/$defs/submission/properties/target"
+        },
+        "strictness_policy": {
+          "$ref": "#/$defs/strictness_policy"
+        },
+        "strictness_criteria": {
+          "$ref": "#/$defs/custom_criteria"
         }
       },
       "required": [
@@ -28,6 +34,32 @@
         "package_reference",
         "package_sha256",
         "target"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "strictness_policy"
+            ],
+            "properties": {
+              "strictness_policy": {
+                "const": "custom"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "strictness_criteria"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "strictness_criteria"
+              ]
+            }
+          }
+        }
       ]
     },
     "package_receipt": {
@@ -74,7 +106,7 @@
           "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
         },
         "example_id": {
-          "const": "sum-array"
+          "enum": ["sum-array", "dot-product", "array-stats", "matrix-multiply", "prefix-sum", "histogram", "insertion-sort", "linear-search", "convolution", "sum-array-slow", "prefix-sum-slow", "distinct-count-slow", "inversion-count-slow"]
         },
         "example_sha256": {
           "type": "string",
@@ -85,6 +117,12 @@
             "linux-aarch64",
             "linux-x86_64"
           ]
+        },
+        "strictness_policy": {
+          "$ref": "#/$defs/strictness_policy"
+        },
+        "strictness_criteria": {
+          "$ref": "#/$defs/custom_criteria"
         }
       },
       "required": [
@@ -93,6 +131,32 @@
         "example_id",
         "example_sha256",
         "target"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "strictness_policy"
+            ],
+            "properties": {
+              "strictness_policy": {
+                "const": "custom"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "strictness_criteria"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "strictness_criteria"
+              ]
+            }
+          }
+        }
       ]
     },
     "receipt": {
@@ -205,7 +269,8 @@
         "unit": {
           "enum": [
             "ms",
-            "KiB"
+            "KiB",
+            "%"
           ]
         },
         "repetitions": {
@@ -312,6 +377,29 @@
         },
         "context": {
           "$ref": "#/$defs/result/properties/context"
+        },
+        "runtime_variability": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/metric"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "median_memory": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/metric"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "benchmark_details": {
+          "$ref": "#/$defs/benchmark_details"
         }
       },
       "required": [
@@ -764,7 +852,7 @@
         "example_id": {
           "anyOf": [
             {
-              "const": "sum-array"
+              "enum": ["sum-array", "dot-product", "array-stats", "matrix-multiply", "prefix-sum", "histogram", "insertion-sort", "linear-search", "convolution", "sum-array-slow", "prefix-sum-slow", "distinct-count-slow", "inversion-count-slow"]
             },
             {
               "type": "null"
@@ -879,6 +967,9 @@
           "items": {
             "$ref": "#/$defs/recovery_event"
           }
+        },
+        "acceptance_policy": {
+          "$ref": "#/$defs/acceptance_policy"
         }
       },
       "required": [
@@ -946,7 +1037,7 @@
       "additionalProperties": false,
       "properties": {
         "id": {
-          "const": "sum-array"
+          "enum": ["sum-array", "dot-product", "array-stats", "matrix-multiply", "prefix-sum", "histogram", "insertion-sort", "linear-search", "convolution", "sum-array-slow", "prefix-sum-slow", "distinct-count-slow", "inversion-count-slow"]
         },
         "label": {
           "type": "string",
@@ -1125,6 +1216,299 @@
       "required": [
         "schema_version",
         "error"
+      ]
+    },
+    "strictness_policy": {
+      "enum": [
+        "strict",
+        "balanced",
+        "relaxed",
+        "custom"
+      ]
+    },
+    "acceptance_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "preset": {
+          "enum": [
+            "default",
+            "strict",
+            "balanced",
+            "relaxed",
+            "custom"
+          ]
+        },
+        "maximum_relative_mad": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "minimum_relative_improvement": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "maximum_memory_regression": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "maximum_runtime_regression": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "minimum_sample_seconds": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 10
+        },
+        "benchmark_alpha": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "selection_alpha": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "minimum_weighted_gain": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      },
+      "required": [
+        "preset",
+        "maximum_relative_mad",
+        "minimum_relative_improvement",
+        "maximum_memory_regression",
+        "maximum_runtime_regression",
+        "minimum_sample_seconds",
+        "benchmark_alpha",
+        "selection_alpha",
+        "minimum_weighted_gain"
+      ]
+    },
+    "custom_criteria": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "variability_percent": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "minimum_gain_percent": {
+          "type": "number",
+          "minimum": 0.01,
+          "maximum": 99
+        },
+        "memory_regression_percent": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "runtime_regression_percent": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "minimum_runtime_ms": {
+          "type": "number",
+          "minimum": 0.001,
+          "maximum": 10000
+        },
+        "significance_percent": {
+          "type": "number",
+          "minimum": 0.0001,
+          "maximum": 10
+        },
+        "weighted_gain_percent": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 99
+        }
+      },
+      "required": [
+        "variability_percent",
+        "minimum_gain_percent",
+        "memory_regression_percent",
+        "runtime_regression_percent",
+        "minimum_runtime_ms",
+        "significance_percent",
+        "weighted_gain_percent"
+      ]
+    },
+    "benchmark_details": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "objective": {
+          "enum": [
+            "runtime",
+            "memory"
+          ]
+        },
+        "workload_passed": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "unstable_runtime",
+              "unstable_memory",
+              "samples_too_short",
+              "memory_regression",
+              "runtime_regression",
+              "no_reliable_improvement",
+              "environment_changed",
+              "emulated_worker"
+            ]
+          }
+        },
+        "median_relative_gain": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "median_gain_lower_bound": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "runtime_regression_upper_bound": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "memory_relative_mad": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "maximum_relative_mad": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "minimum_relative_improvement": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "minimum_sample_seconds": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "maximum_memory_regression": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "maximum_runtime_regression": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "one_sided_sign_p": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "per_case_alpha": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "wins_above_minimum_gain": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "objective",
+        "workload_passed",
+        "reasons",
+        "median_relative_gain",
+        "median_gain_lower_bound",
+        "runtime_regression_upper_bound",
+        "memory_relative_mad",
+        "maximum_relative_mad",
+        "minimum_relative_improvement",
+        "minimum_sample_seconds",
+        "maximum_memory_regression",
+        "maximum_runtime_regression",
+        "one_sided_sign_p",
+        "per_case_alpha",
+        "wins_above_minimum_gain"
       ]
     }
   },

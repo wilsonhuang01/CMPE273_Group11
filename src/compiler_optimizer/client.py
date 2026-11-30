@@ -18,6 +18,7 @@ from google.protobuf.json_format import MessageToDict, ParseDict
 from compiler_optimizer.runtime.security import is_loopback, validate_token
 from compiler_optimizer.shared.contracts import MAX_MESSAGE_BYTES
 from compiler_optimizer.shared.manifest import ContractError, require
+from compiler_optimizer.shared.strictness import encode_custom_policy
 from compiler_optimizer.shared.transfer import (
     MAX_PACKAGE_BYTES,
     MAX_TASK_ARTIFACTS,
@@ -45,9 +46,10 @@ def upload_frames(header, data):
         yield pb.PackageUploadFrame(data=data[offset : offset + TRANSFER_CHUNK_BYTES])
 
 
-def prepare_upload(package, request_file, target=""):
+def prepare_upload(package, request_file, target="", *, strictness_policy="", custom_criteria=None):
     """Persist identity before the network call so a lost receipt can be retried safely."""
     ref = content_reference(package.package_bundle)
+    custom_policy_json = encode_custom_policy(strictness_policy, custom_criteria)
     validate_reference(ref, MAX_PACKAGE_BYTES)
     path = Path(request_file)
     if path.exists() or path.is_symlink():
@@ -58,7 +60,14 @@ def prepare_upload(package, request_file, target=""):
         header = ParseDict(json.loads(data), pb.PackageUploadHeader())
         validate_upload_header(header)
         require(
-            header.package == ref and header.target == target, "request file binds another upload"
+            header.package == ref
+            and header.target == target
+            and header.strictness_policy == strictness_policy,
+            # Custom values belong to the saved submission identity as well.
+            "request file binds another upload",
+        )
+        require(
+            header.custom_policy_json == custom_policy_json, "request file binds another policy"
         )
         return header
     header = pb.PackageUploadHeader(
@@ -70,6 +79,8 @@ def prepare_upload(package, request_file, target=""):
         ),
         package=ref,
         target=target,
+        strictness_policy=strictness_policy,
+        custom_policy_json=custom_policy_json,
     )
     validate_upload_header(header)
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -329,7 +340,16 @@ def main(argv=None):
         "--request-file", required=True, help="Persist identity for retry after a lost receipt"
     )
     submit.add_argument("--target", default="", help="Server target; omit for native CPU")
+    submit.add_argument(
+        "--strictness",
+        choices=("strict", "balanced", "relaxed", "custom"),
+        default="",
+        help="Acceptance preset; omit to preserve operator defaults",
+    )
     submit.add_argument("--wait", action="store_true")
+    submit.add_argument(
+        "--criteria-file", help="Bounded custom criteria JSON; requires --strictness custom"
+    )
     submit.add_argument("--wait-seconds", type=float, default=600)
     status = commands.add_parser("status")
     status.add_argument("task_id")
@@ -344,7 +364,20 @@ def main(argv=None):
             client = OptimizerClient(channel, token=token, timeout=args.timeout)
             if args.command == "submit":
                 package = read_package(args.package)
-                header = prepare_upload(package, args.request_file, args.target)
+                criteria = None
+                if args.criteria_file:
+                    from compiler_optimizer.shared.strictness import decode_custom_policy
+
+                    with Path(args.criteria_file).open() as criteria_file:
+                        encoded = criteria_file.read(2049)
+                    criteria = decode_custom_policy(args.strictness, encoded)
+                header = prepare_upload(
+                    package,
+                    args.request_file,
+                    args.target,
+                    strictness_policy=args.strictness,
+                    custom_criteria=criteria,
+                )
                 print("task_id: " + header.meta.task_id, file=sys.stderr)
                 result = client.submit(header, package.package_bundle)
                 if args.wait:

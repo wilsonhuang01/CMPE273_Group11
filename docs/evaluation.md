@@ -170,7 +170,8 @@ estimated as free compute. Agent iteration counts are journaled by role.
 
 Arm order is deterministically shuffled per trial/workload (seed 273 + trial index
 + count), and arms execute sequentially. Each benchmark has one warmup and 15
-alternating paired samples. Analysis requires >=10 ms samples, MAD <=10%, native
+alternating paired samples. The recorded comparison required >=10 ms samples;
+new runs use a 0.5 ms minimum. Analysis also requires MAD <=10%, native
 execution, stable environment identity and all existing correctness/sanitizer gates.
 The single arm's per-proposal alpha is .05/3; multi uses the cohort's three-candidate
 Bonferroni correction. Benchmark alpha is .05/3 in both. Performance/memory weights

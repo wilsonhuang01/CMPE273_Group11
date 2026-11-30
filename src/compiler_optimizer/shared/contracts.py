@@ -246,6 +246,9 @@ def validate_message(message: Message) -> None:
     if isinstance(message, (pb.Submission, pb.OptimizationRequest, pb.VerificationJob)):
         _manifest_compiler(message)
     if isinstance(message, pb.Submission):
+        from compiler_optimizer.shared.strictness import decode_custom_policy
+
+        decode_custom_policy(message.strictness_policy, message.custom_policy_json)
         _artifact(message.package, nonempty=True)
         require(message.source.version == 1, "submission must contain a baseline source")
     elif isinstance(message, (pb.Proposal, pb.OptimizationRequest)):

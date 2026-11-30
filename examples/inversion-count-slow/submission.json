@@ -1,0 +1,64 @@
+{
+  "schema_version": 1,
+  "name": "inversion-count-slow",
+  "language": "c17",
+  "sources": [
+    "main.c"
+  ],
+  "tests": [
+    {
+      "id": "empty",
+      "stdin": "tests/empty.in",
+      "expected_stdout": "tests/empty.out",
+      "args": []
+    },
+    {
+      "id": "single",
+      "stdin": "tests/single.in",
+      "expected_stdout": "tests/single.out",
+      "args": []
+    },
+    {
+      "id": "mixed",
+      "stdin": "tests/mixed.in",
+      "expected_stdout": "tests/mixed.out",
+      "args": []
+    },
+    {
+      "id": "equal",
+      "stdin": "tests/equal.in",
+      "expected_stdout": "tests/equal.out",
+      "args": []
+    },
+    {
+      "id": "large-mixed",
+      "stdin": "tests/large-mixed.in",
+      "expected_stdout": "tests/large-mixed.out",
+      "args": []
+    },
+    {
+      "id": "large-reverse",
+      "stdin": "tests/large-reverse.in",
+      "expected_stdout": "tests/large-reverse.out",
+      "args": []
+    },
+    {
+      "id": "large-duplicates",
+      "stdin": "tests/large-duplicates.in",
+      "expected_stdout": "tests/large-duplicates.out",
+      "args": []
+    }
+  ],
+  "benchmark_test_ids": [
+    "large-mixed",
+    "large-reverse",
+    "large-duplicates"
+  ],
+  "limits": {
+    "compile_wall_seconds": 30,
+    "compile_memory_mib": 1024,
+    "run_wall_seconds": 10,
+    "run_memory_mib": 256,
+    "output_kib": 64
+  }
+}

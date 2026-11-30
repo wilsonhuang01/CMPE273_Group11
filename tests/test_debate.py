@@ -89,7 +89,12 @@ def test_rejected_proposal_revises_with_bound_feedback_and_frozen_policies(cohor
     assert len({m["benchmark_plan"]["sha256"] for m in session["members"]}) == 1
     assert len(repo.list_benchmarks(task)) == 1
     selected = next(c for c in report["candidates"] if c["state"] == "eligible")
-    assert next(iter(selected["statistics"]["cases"].values()))["per_case_alpha"] == 0.05 / 2
+    case_count = len(runner.original.manifest.benchmark_test_ids)
+    assert len(selected["statistics"]["cases"]) == case_count
+    assert all(
+        case["per_case_alpha"] == 0.05 / (2 * case_count)
+        for case in selected["statistics"]["cases"].values()
+    )
     transcript = repo.debate_transcript(task)
     assert any(e["event"] == "revision_requested" for e in transcript)
     assert repo.debate_run(task)["final_state"] == "completed"

@@ -2,6 +2,7 @@ import {SubmissionFlow, STORAGE_KEY, UUID, TARGETS} from './submission.mjs';
 import {TaskPoller} from './polling.mjs';
 import {DownloadController, createResultRenderer, saveAttachment, reasonText} from './results.mjs';
 import {PackageFlow, browserPackageStore} from './packages.mjs';
+import {CUSTOM_FIELDS, parseCriteria} from './strictness.mjs';
 
 const $ = id => document.getElementById(id);
 const errors = {
@@ -27,6 +28,7 @@ let packageLoading = true;
 let lastTaskState = null, downloading = false;
 let stopping = false;
 let stopRetry = false;
+let describedStrictness = null;
 const updateResults = createResultRenderer($('result-details'));
 const downloads = new DownloadController({save: saveAttachment, onChange: state => {
   downloading = state === 'downloading';
@@ -142,8 +144,16 @@ function render() {
   $('notice').hidden = !!taskId;
   $('submission-form').setAttribute('aria-busy', String(busy));
   $('example').disabled = busy || uploadBusy || !!packageRecord || !!saved || !catalog.length || !!taskId;
+  $('strictness').disabled = busy || !!saved || !!taskId;
+  if (saved) $('strictness').value = saved.body.strictness_policy || 'balanced';
+  if (saved?.body.strictness_policy === 'custom') {
+    for (const key of Object.keys(CUSTOM_FIELDS)) $(`custom-${key}`).value = String(saved.body.strictness_criteria[key]);
+  }
+  $('custom-policy-fields').disabled = busy || !!saved || !!taskId || $('strictness').value !== 'custom';
+  showStrictnessDescription();
+  const customValid = validateCustomFields();
   $('run').disabled = busy || uploadBusy || packageLoading || !!saved || storageFailed || !!taskId ||
-    !!$('package-file').files.length || !!packageRecord && !uploaded || !example?.ready || !TARGETS.has(example?.target);
+    !!$('package-file').files.length || !!packageRecord && !uploaded || !example?.ready || !TARGETS.has(example?.target) || !customValid;
   $('run').textContent = busy ? 'Submitting…' : uploaded ? 'Run uploaded package' : 'Run example';
   const packageLocked = busy || uploadBusy || packageLoading || !!saved || !!taskId || uploadStorageFailed;
   $('package-file').disabled = packageLocked;
@@ -203,7 +213,7 @@ async function loadCatalog() {
     const body = await response.json();
     if (!response.ok) throw new Error(body?.error?.code || 'catalog');
     if (body.schema_version !== 1 || !Array.isArray(body.examples)) throw new Error('catalog');
-    catalog = body.examples.filter(item => item.id === 'sum-array');
+    catalog = body.examples;
     $('example').replaceChildren();
     for (const item of catalog) {
       const option = document.createElement('option'); option.value = item.id; option.textContent = item.label;
@@ -239,9 +249,11 @@ async function submit() {
   if (busy || uploadBusy || packageLoading || !saved &&
       (!!$('package-file').files.length || packageRecord && !uploaded) ||
       taskId && (!saved || saved.body.request_id !== taskId)) return;
+  if (!saved && !validateCustomFields()) { notice('Check the custom acceptance criteria before submitting.', true); return; }
   busy = true; render(); notice('Saving submission identity and requesting intake…');
   try {
-    const record = await flow.submit(selected());
+    const criteria = !saved && $('strictness').value === 'custom' ? readCustomCriteria() : undefined;
+    const record = await flow.submit(selected(), $('strictness').value, criteria);
     saved = record; storageFailed = false;
     notice('Submission accepted. Your task link is ready to reopen.');
     openTask(record.receipt.task_id, true);
@@ -254,6 +266,41 @@ async function submit() {
 $('submission-form').addEventListener('submit', event => { event.preventDefault(); void submit(); });
 $('retry').addEventListener('click', () => { void submit(); });
 $('example').addEventListener('change', preview);
+function showStrictnessDescription() {
+  const descriptions = {
+    strict: 'Favors stable measurements and stronger evidence of a substantial improvement.',
+    balanced: 'Balances measurement stability with meaningful improvements for everyday runs.',
+    relaxed: 'Tolerates more measurement noise and smaller gains, with weaker statistical evidence.',
+    custom: 'Set your own acceptance criteria in the policy guide below.',
+  };
+  text('strictness-description', `${descriptions[$('strictness').value]} Correctness and required reviews always apply.`);
+  $('policy-custom').hidden = $('strictness').value !== 'custom';
+  if (describedStrictness !== $('strictness').value) {
+    describedStrictness = $('strictness').value;
+    for (const preset of ['strict', 'balanced', 'relaxed', 'custom']) {
+      $(`policy-${preset}`).open = preset === describedStrictness;
+    }
+  }
+}
+function readCustomCriteria() {
+  return parseCriteria(Object.fromEntries(Object.keys(CUSTOM_FIELDS).map(key => [key, $(`custom-${key}`).value])));
+}
+function validateCustomFields() {
+  for (const key of Object.keys(CUSTOM_FIELDS)) $(`custom-${key}`).setCustomValidity?.('');
+  let message = '';
+  if ($('strictness').value === 'custom') {
+    try { readCustomCriteria(); }
+    catch (error) {
+      message = error.message;
+      if (error.field) $(`custom-${error.field}`).setCustomValidity?.(message);
+    }
+  }
+  text('custom-policy-error', message);
+  $('custom-policy-error').hidden = !message;
+  return !message;
+}
+$('strictness').addEventListener('change', render);
+for (const key of Object.keys(CUSTOM_FIELDS)) $(`custom-${key}`).addEventListener('input', render);
 $('reload-catalog').addEventListener('click', loadCatalog);
 $('package-file').addEventListener('change', render);
 async function uploadPackage(retry = false) {

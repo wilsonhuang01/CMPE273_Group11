@@ -93,7 +93,14 @@ This validates the API locally, not interactive browser flows or AWS.
 
 ## Browser workspace (W05)
 
-Open `/` to choose the allowlisted `sum-array` example. The page renders source
+Open `/` to choose an allowlisted C17 example: `sum-array`, `dot-product`,
+`array-stats`, `matrix-multiply`, `prefix-sum`, `histogram`, `insertion-sort`,
+`linear-search`, `convolution`, `sum-array-slow`, `prefix-sum-slow`,
+`distinct-count-slow`, or `inversion-count-slow`. The four `-slow` examples are
+explicitly labeled as intentionally inefficient. They produce correct results
+using quadratic algorithms, with at least 1,024 elements in every benchmark
+fixture. All thirteen have correct expected-output fixtures. See
+[example input formats](../examples/README.md). The page renders source
 with text nodes, displays the native target from the server catalog, and labels
 missing backend provenance and performance qualification explicitly. Unavailable
 capability disables Run and gives a reason. Loading failures offer Reload examples.
@@ -377,18 +384,124 @@ These appear when candidate evaluation evidence is published; they are not a
 complete live scheduler event stream. Missing records are explicitly unavailable.
 Lease tokens, raw errors, prompts and response bodies are excluded.
 
-The **Original and selected source** disclosure also includes generated candidate
-code, grouped by proposal and role with its selection state. Rejected and
-non-compiling candidates remain inspectable when a task-owned source bundle is
-recorded. Previews require a matching registered proposal owner and, when declared, the report source digest. They are
+The **Original and selected source** disclosure shows the original code in the
+left column. A dropdown in the right column switches between the selected source
+and individual agent proposals, labeled by role, proposal number, and ID prefix.
+Only the chosen source is displayed, together with its selection state and reason.
+The source choice and disclosure state survive status updates for the same task;
+new tasks default to the selected source. The columns stack on narrow screens.
+Rejected and non-compiling candidates remain inspectable when a task-owned source
+bundle is recorded. Previews require a matching registered proposal owner and, when declared, the report source digest. They are
 hash-verified, limited to 128 KiB per bundle, and rendered as text. Missing or
 unpreviewable generated source is explicitly unavailable; raw failed model replies
 are not presented as generated program source.
 
 For automatic candidate feedback loops, set `CANDIDATE_MAX_TRIES` on the
 coordinator (see [bounded search](debate.md#search-until-an-improvement-is-found)).
+Use `CANDIDATE_MAX_TRIES=6` to reserve two slots each for Performance, Memory and
+Architecture, in that repeating order. Restart the coordinator after changing its
+environment. Search can still stop early when an improvement is found or another
+budget is exhausted.
 Completed results include a validated `candidate_loop` summary: `tries_used`,
 `max_tries`, and `stop_reason`. The browser shows the used search budget and why
 search stopped. Reserved candidates left unused after an early improvement are
 labeled skipped rather than generation failures. Configuration changes apply to
 new submissions; reopening an existing task does not restart its search.
+
+## Proposal assessment explanations
+
+Each proposal in **Proposals and reviews** has an independently collapsible box.
+Boxes start closed, showing only the agent title and selection status, and preserve
+open states during updates for the same task. Expanding shows the proposal ID,
+selection reason, available source preview link, recorded agent operations with
+backend and timing, checks/reviews, and benchmark measurements. Excluded and
+duplicate proposals retain their recorded information. Missing activity and
+skipped checks or benchmarks are explained explicitly. **View generated code**
+opens that proposal in the source comparison dropdown.
+
+Proposal cards use specific reasons from the verified candidate-evaluation evidence,
+including for historical reports that stored only `assessment_failed` or
+`generation_failed`. Duplicate generated code is labeled **Skipped: duplicate code**,
+with an explanation that checks and benchmarks were not repeated. Search time and
+agent-call limits, lack of actionable progress, and execution recovery failures
+have separate messages. Known terminal recovery receipts provide the specific
+cause, such as rejected execution evidence, a confirmed program crash, or an
+exhausted retry budget. Unrecognized recovery causes keep the generic message. Unknown reasons retain the generic assessment explanation;
+raw internal diagnostics are not displayed. Generated-source headings use the same
+explanation as the proposal card. Saved reports and selection decisions are unchanged.
+
+Historical candidate failures may omit the outer evidence version. The adapter
+accepts the known generation, assessment, and terminal-recovery failure formats
+while retaining artifact integrity and proposal identity checks. Terminal recovery
+receipts contain an attempt count rather than an attempt timeline; they are
+validated without inventing worker or timing records. These receipts no longer
+prevent a completed task from being displayed.
+
+## Acceptance strictness
+
+New runs offer **Strict**, **Balanced** (default), **Relaxed**, and **Custom** policies for both
+bundled examples and uploaded packages. The selection is saved with the browser
+request identity and carried through the upload RPC into the coordinator's frozen
+execution configuration. Retries cannot change it; choose New run to use another
+preset. Existing runs retain their recorded policy.
+
+- Strict: runtime variability at most 10%, runtime gain above 10%, regression
+  allowance 2%, minimum median runtime 0.5 ms, significance level 2.5%, and minimum
+  weighted gain 2%.
+- Balanced: variability 15%, runtime gain above 5%, regression allowance 5%,
+  minimum runtime 0.5 ms, significance level 5%, and minimum weighted gain 1%.
+- Relaxed: variability 30%, runtime gain above 3%, regression allowance 10%,
+  minimum runtime 0.5 ms, significance level 10%, and minimum weighted gain 0.5%.
+
+Regression allowances govern memory for runtime proposals and additionally runtime
+for memory-focused proposals. Significance levels are adjusted for workload and
+candidate comparisons. Relaxed accepts weaker statistical evidence; it does not
+ensure a candidate will be selected. Every selected workload must still pass.
+Correctness tests, sanitizers, required reviews, native execution, artifact integrity,
+and execution limits are unchanged. Weights remain 70% runtime and 30% memory by
+default (or the operator's configured weights).
+
+`strictness_policy` is optional in the v1 task POST, `PackageUploadHeader`, and
+`Submission`: accepted explicit values are `strict`, `balanced`, `relaxed`, and `custom`.
+Omitting it preserves operator defaults for existing clients. The CLI exposes
+`client submit ... --strictness relaxed`; retry with the same flag and request file.
+Task responses include the backend's effective `acceptance_policy` when a frozen
+execution configuration exists; the run page shows its thresholds. Restart the
+coordinator and web process after upgrading; no database migration is needed.
+
+Custom uses `strictness_criteria` in HTTP requests, with all seven numeric fields:
+`variability_percent` (0–100), `minimum_gain_percent` (0.01–99),
+`memory_regression_percent` (0–100), `runtime_regression_percent` (0–100),
+`minimum_runtime_ms` (0.001–10,000), `significance_percent` (0.0001–10), and
+`weighted_gain_percent` (0–99). Percent fields use percentage units, not fractions.
+The three presets all use a 0.5 ms minimum; Custom can set its own bounded value.
+
+Custom text boxes accept plain decimals with up to six decimal places and at most
+16 characters. The browser trims surrounding whitespace and converts values into
+numbers before saving the request. It rejects blanks, expressions, exponents,
+commas, units, markup, non-finite values, and values outside the displayed bounds.
+The backend independently validates numeric types (excluding booleans), precision,
+bounds, exact field names, completeness, request size, and duplicate JSON keys.
+RPC headers and submissions carry canonical `custom_policy_json`, bounded to
+2,048 characters. Custom criteria on a preset or missing criteria for Custom are
+rejected before intake. Text is never evaluated or rendered as HTML.
+
+Custom settings are immutable with the request identity and survive retries and
+service restarts. The CLI supports `--strictness custom --criteria-file criteria.json`;
+reuse both arguments for a saved request. Numeric explanations and inputs are in
+**Policy explanations and criteria**; the selector description stays qualitative.
+
+Agent activity is displayed newest start first, including activity within each
+proposal. Equal start times retain their order; records without start times appear
+last. Sorting does not alter stored receipts or the selected agent filter.
+
+Proposal measurements include original/candidate runtime variability (MAD divided
+by median, displayed as a percentage), median RSS where recorded, and existing
+median runtime/peak RSS. Expand **Gain, variability limits and statistical evidence**
+for paired objective gain, its signed lower bound, wins above the required gain,
+sign-test p-value, adjusted significance level, and recorded benchmark thresholds.
+Known failed checks are explained beside the measurements. Memory-focused evidence
+also exposes the largest recorded memory variability and the signed upper bound
+on runtime regression. These values come from verified task-owned reports; missing
+historical statistics remain unavailable. A workload passing its checks does not
+imply that the candidate passed every workload or the final weighted selection.

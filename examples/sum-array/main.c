@@ -1,9 +1,9 @@
 #include <stdio.h>
 
-/* Input: count in [0, 100000], followed by count integers in [-1000000, 1000000]. */
+/* Input: count in [0, 200000], followed by count integers in [-1000000, 1000000]. */
 int main(void) {
     int count;
-    if (scanf("%d", &count) != 1 || count < 0 || count > 100000) {
+    if (scanf("%d", &count) != 1 || count < 0 || count > 200000) {
         return 1;
     }
 

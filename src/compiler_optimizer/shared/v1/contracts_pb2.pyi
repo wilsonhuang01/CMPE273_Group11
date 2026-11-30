@@ -168,18 +168,22 @@ class SourceVersion(_message.Message):
     def __init__(self, version: _Optional[int] = ..., bundle: _Optional[_Union[ArtifactRef, _Mapping]] = ..., parent_source_sha256: _Optional[str] = ...) -> None: ...
 
 class Submission(_message.Message):
-    __slots__ = ("meta", "manifest", "package", "source", "compiler")
+    __slots__ = ("meta", "manifest", "package", "source", "compiler", "strictness_policy", "custom_policy_json")
     META_FIELD_NUMBER: _ClassVar[int]
     MANIFEST_FIELD_NUMBER: _ClassVar[int]
     PACKAGE_FIELD_NUMBER: _ClassVar[int]
     SOURCE_FIELD_NUMBER: _ClassVar[int]
     COMPILER_FIELD_NUMBER: _ClassVar[int]
+    STRICTNESS_POLICY_FIELD_NUMBER: _ClassVar[int]
+    CUSTOM_POLICY_JSON_FIELD_NUMBER: _ClassVar[int]
     meta: Metadata
     manifest: SubmissionManifest
     package: ArtifactRef
     source: SourceVersion
     compiler: CompilerSettings
-    def __init__(self, meta: _Optional[_Union[Metadata, _Mapping]] = ..., manifest: _Optional[_Union[SubmissionManifest, _Mapping]] = ..., package: _Optional[_Union[ArtifactRef, _Mapping]] = ..., source: _Optional[_Union[SourceVersion, _Mapping]] = ..., compiler: _Optional[_Union[CompilerSettings, _Mapping]] = ...) -> None: ...
+    strictness_policy: str
+    custom_policy_json: str
+    def __init__(self, meta: _Optional[_Union[Metadata, _Mapping]] = ..., manifest: _Optional[_Union[SubmissionManifest, _Mapping]] = ..., package: _Optional[_Union[ArtifactRef, _Mapping]] = ..., source: _Optional[_Union[SourceVersion, _Mapping]] = ..., compiler: _Optional[_Union[CompilerSettings, _Mapping]] = ..., strictness_policy: _Optional[str] = ..., custom_policy_json: _Optional[str] = ...) -> None: ...
 
 class OptimizationRequest(_message.Message):
     __slots__ = ("meta", "proposal_id", "role", "manifest", "source", "compiler", "replay_patch", "revision_context_json")
@@ -400,20 +404,22 @@ class OptimizationQuery(_message.Message):
     def __init__(self, task_id: _Optional[str] = ...) -> None: ...
 
 class OptimizationResult(_message.Message):
-    __slots__ = ("task_id", "status", "stage", "report_json", "report", "selected_source")
+    __slots__ = ("task_id", "status", "stage", "report_json", "report", "selected_source", "acceptance_policy_json")
     TASK_ID_FIELD_NUMBER: _ClassVar[int]
     STATUS_FIELD_NUMBER: _ClassVar[int]
     STAGE_FIELD_NUMBER: _ClassVar[int]
     REPORT_JSON_FIELD_NUMBER: _ClassVar[int]
     REPORT_FIELD_NUMBER: _ClassVar[int]
     SELECTED_SOURCE_FIELD_NUMBER: _ClassVar[int]
+    ACCEPTANCE_POLICY_JSON_FIELD_NUMBER: _ClassVar[int]
     task_id: str
     status: str
     stage: str
     report_json: str
     report: ArtifactRef
     selected_source: SourceVersion
-    def __init__(self, task_id: _Optional[str] = ..., status: _Optional[str] = ..., stage: _Optional[str] = ..., report_json: _Optional[str] = ..., report: _Optional[_Union[ArtifactRef, _Mapping]] = ..., selected_source: _Optional[_Union[SourceVersion, _Mapping]] = ...) -> None: ...
+    acceptance_policy_json: str
+    def __init__(self, task_id: _Optional[str] = ..., status: _Optional[str] = ..., stage: _Optional[str] = ..., report_json: _Optional[str] = ..., report: _Optional[_Union[ArtifactRef, _Mapping]] = ..., selected_source: _Optional[_Union[SourceVersion, _Mapping]] = ..., acceptance_policy_json: _Optional[str] = ...) -> None: ...
 
 class AgentArtifactFrame(_message.Message):
     __slots__ = ("header", "data")
@@ -466,14 +472,18 @@ class AgentIdentity(_message.Message):
     def __init__(self, role: _Optional[_Union[AgentRole, str]] = ..., service_id: _Optional[str] = ..., backend: _Optional[str] = ..., release: _Optional[str] = ...) -> None: ...
 
 class PackageUploadHeader(_message.Message):
-    __slots__ = ("meta", "package", "target")
+    __slots__ = ("meta", "package", "target", "strictness_policy", "custom_policy_json")
     META_FIELD_NUMBER: _ClassVar[int]
     PACKAGE_FIELD_NUMBER: _ClassVar[int]
     TARGET_FIELD_NUMBER: _ClassVar[int]
+    STRICTNESS_POLICY_FIELD_NUMBER: _ClassVar[int]
+    CUSTOM_POLICY_JSON_FIELD_NUMBER: _ClassVar[int]
     meta: Metadata
     package: ArtifactRef
     target: str
-    def __init__(self, meta: _Optional[_Union[Metadata, _Mapping]] = ..., package: _Optional[_Union[ArtifactRef, _Mapping]] = ..., target: _Optional[str] = ...) -> None: ...
+    strictness_policy: str
+    custom_policy_json: str
+    def __init__(self, meta: _Optional[_Union[Metadata, _Mapping]] = ..., package: _Optional[_Union[ArtifactRef, _Mapping]] = ..., target: _Optional[str] = ..., strictness_policy: _Optional[str] = ..., custom_policy_json: _Optional[str] = ...) -> None: ...
 
 class PackageUploadFrame(_message.Message):
     __slots__ = ("header", "data")

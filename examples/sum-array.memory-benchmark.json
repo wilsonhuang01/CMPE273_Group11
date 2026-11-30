@@ -10,5 +10,5 @@
   "maximum_relative_mad": 0.10,
   "maximum_memory_regression": 0.05,
   "alpha": 0.05,
-  "minimum_sample_seconds": 0.01
+  "minimum_sample_seconds": 0.0005
 }

@@ -1,0 +1,64 @@
+{
+  "schema_version": 1,
+  "name": "linear-search",
+  "language": "c17",
+  "sources": [
+    "main.c"
+  ],
+  "tests": [
+    {
+      "id": "empty",
+      "stdin": "tests/empty.in",
+      "expected_stdout": "tests/empty.out",
+      "args": []
+    },
+    {
+      "id": "mixed",
+      "stdin": "tests/mixed.in",
+      "expected_stdout": "tests/mixed.out",
+      "args": []
+    },
+    {
+      "id": "missing",
+      "stdin": "tests/missing.in",
+      "expected_stdout": "tests/missing.out",
+      "args": []
+    },
+    {
+      "id": "first",
+      "stdin": "tests/first.in",
+      "expected_stdout": "tests/first.out",
+      "args": []
+    },
+    {
+      "id": "large-late-match",
+      "stdin": "tests/large-late-match.in",
+      "expected_stdout": "tests/large-late-match.out",
+      "args": []
+    },
+    {
+      "id": "large-missing",
+      "stdin": "tests/large-missing.in",
+      "expected_stdout": "tests/large-missing.out",
+      "args": []
+    },
+    {
+      "id": "large-last-match",
+      "stdin": "tests/large-last-match.in",
+      "expected_stdout": "tests/large-last-match.out",
+      "args": []
+    }
+  ],
+  "benchmark_test_ids": [
+    "large-late-match",
+    "large-missing",
+    "large-last-match"
+  ],
+  "limits": {
+    "compile_wall_seconds": 30,
+    "compile_memory_mib": 1024,
+    "run_wall_seconds": 2,
+    "run_memory_mib": 256,
+    "output_kib": 64
+  }
+}

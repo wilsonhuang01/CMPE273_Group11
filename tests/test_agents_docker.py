@@ -126,11 +126,13 @@ def test_real_benchmark_agent_organizes_exact_normal_binary_measurements(tmp_pat
         benchmark_plan=BenchmarkPlan(warmups=1, repetitions=7, minimum_sample_seconds=1.0),
     )
     work = report["benchmark_work"]
-    assert work["maximum_invocations"] == 16
+    test_ids = list(read_package(EXAMPLES / "sum-array").manifest.benchmark_test_ids)
+    assert work["maximum_invocations"] == 16 * len(test_ids)
     assert work["binaries"] == report["benchmark"]["binaries"]
     assert work["plan"] == report["benchmark"]["plan"]
     raw = json.loads(repository.artifacts.get(pb.ArtifactRef(**report["benchmark"]["raw"])))
     assert raw["status"] == "completed"
-    assert len(raw["cases"]["mixed"]["warmups"]) == 1
-    assert len(raw["cases"]["mixed"]["pairs"]) == 7
+    for test_id in test_ids:
+        assert len(raw["cases"][test_id]["warmups"]) == 1
+        assert len(raw["cases"][test_id]["pairs"]) == 7
     assert set(report["reviews"]) == {"correctness", "critic"}

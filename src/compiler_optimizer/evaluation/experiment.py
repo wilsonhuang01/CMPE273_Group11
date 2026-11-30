@@ -67,7 +67,7 @@ def benchmark(repetitions):
         repetitions=repetitions,
         seed=273,
         alpha=0.05 / 3,
-        minimum_sample_seconds=0.01,
+        minimum_sample_seconds=0.0005,
     )
 
 

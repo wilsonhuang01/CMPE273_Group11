@@ -10,6 +10,29 @@ from compiler_optimizer.shared.manifest import require
 from compiler_optimizer.shared.transfer import validate_task_id
 from compiler_optimizer.workers.package import unbundle
 
+# Only known machine reasons may replace the generic status in historical reports.
+ASSESSMENT_REASONS = {
+    "duplicate_patch_no_progress",
+    "no_actionable_progress",
+    "improvement_found",
+    "baseline_invalidated",
+    "time_budget_exhausted",
+    "call_budget_exhausted",
+    "generation_abstained",
+    "generation_failed",
+    "recovery_terminal",
+}
+
+RECOVERY_REASONS = {
+    "invalid_worker_evidence",
+    "confirmed_program_crash",
+    "infrastructure_attempts_exhausted",
+    "sandbox_cleanup_unconfirmed",
+    "unconfirmed_program_failure",
+    "unstable_program_failure",
+    "blacklisted_execution_context",
+}
+
 EMPTY_CONTEXT = dict.fromkeys(("worker", "hardware", "compiler", "image_digest"))
 
 
@@ -112,7 +135,22 @@ class Evidence:
                         "recovery task mismatch",
                     )
                     validate_task_id(job.get("job_id"))
-                for attempt in record.get("attempts", []):
+                attempts = record.get("attempts", [])
+                if type(attempts) is int:
+                    # Terminal recovery receipts contain a count, not an attempt timeline.
+                    require(
+                        evaluation.get("reason") == "recovery_terminal"
+                        and record.get("schema_version") == 1
+                        and record.get("task_id") == self.task_id
+                        and record.get("proposal_id") == proposal
+                        and 0 < attempts <= 10000,
+                        "invalid terminal recovery receipt",
+                    )
+                    validate_task_id(record.get("recovery_job_id"))
+                    label(record.get("reason"))
+                    continue
+                require(isinstance(attempts, list), "invalid recovery attempts")
+                for attempt in attempts:
                     require(attempt.get("job_id") == job.get("job_id"), "recovery job mismatch")
                     count = attempt.get("attempt")
                     require(type(count) is int and 0 < count <= 10000, "invalid recovery attempt")
@@ -194,7 +232,13 @@ class Evidence:
             abstention
             and isinstance(result, dict)
             and "schema_version" not in result
-            and result.get("reason") in {"generation_abstained", "generation_failed"}
+            and result.get("reason")
+            in {
+                "generation_abstained",
+                "generation_failed",
+                "assessment_failed",
+                "recovery_terminal",
+            }
         )
         if not isinstance(result, dict) or (
             result.get("schema_version") not in versions and not supported_abstention
@@ -293,6 +337,26 @@ class Evidence:
                     evaluation.get("proposal_id") == row["proposal_id"],
                     "evaluation proposal mismatch",
                 )
+                if (
+                    item["reasons"] in (["assessment_failed"], ["generation_failed"])
+                    and evaluation.get("reason") in ASSESSMENT_REASONS
+                ):
+                    item["reasons"] = [evaluation["reason"]]
+                if item["reasons"] == ["recovery_terminal"] and evaluation.get("recovery"):
+                    receipt = evaluation["recovery"]
+                    require(
+                        isinstance(receipt, dict)
+                        and receipt.get("schema_version") == 1
+                        and receipt.get("task_id") == self.task_id
+                        and receipt.get("proposal_id") == row["proposal_id"]
+                        and type(receipt.get("attempts")) is int
+                        and 0 < receipt["attempts"] <= 10000,
+                        "invalid terminal recovery receipt",
+                    )
+                    validate_task_id(receipt.get("recovery_job_id"))
+                    reason = receipt.get("reason")
+                    if isinstance(reason, str) and reason in RECOVERY_REASONS:
+                        item["reasons"] = [reason]
                 for role, review in evaluation.get("reviews", {}).items():
                     if role not in {"correctness", "critic"}:
                         continue
@@ -442,12 +506,93 @@ class Evidence:
                     "workload": workload,
                     "runtime": runtime,
                     "peak_memory": memory,
+                    "runtime_variability": metric(values, "relative_mad", "%", 100, repetitions)
+                    if valid
+                    else None,
+                    "median_memory": metric(
+                        values, "median_memory_bytes", "KiB", 1 / 1024, repetitions
+                    )
+                    if valid
+                    else None,
                     "performance_qualified": qualified if comparable else None,
                     "context": context,
                     "execution_mode": mode,
                     "target": target,
                 }
             )
+            if valid:
+                known_reasons = {
+                    "unstable_runtime",
+                    "unstable_memory",
+                    "samples_too_short",
+                    "memory_regression",
+                    "runtime_regression",
+                    "no_reliable_improvement",
+                    "environment_changed",
+                    "emulated_worker",
+                }
+                case_reasons = values.get("reasons")
+                reasons = (
+                    [
+                        reason
+                        for reason in case_reasons
+                        if isinstance(reason, str) and reason in known_reasons
+                    ]
+                    if isinstance(case_reasons, list)
+                    else []
+                )
+                global_reasons = analysis.get("reasons")
+                if isinstance(global_reasons, list):
+                    reasons += [
+                        reason
+                        for reason in global_reasons
+                        if isinstance(reason, str)
+                        and reason in known_reasons
+                        and reason not in reasons
+                    ]
+                details = {
+                    "objective": plan.get("objective", "runtime")
+                    if plan.get("objective", "runtime") in {"runtime", "memory"}
+                    else "runtime",
+                    "workload_passed": not case_reasons and not reasons
+                    if isinstance(case_reasons, list)
+                    else None,
+                    "reasons": reasons,
+                }
+                for key in (
+                    "median_relative_gain",
+                    "median_gain_lower_bound",
+                    "runtime_regression_upper_bound",
+                ):
+                    value = values.get(key)
+                    details[key] = (
+                        value
+                        if type(value) in (int, float)
+                        and math.isfinite(value)
+                        and abs(value) < 1e100
+                        else None
+                    )
+                for key in ("one_sided_sign_p", "per_case_alpha", "memory_relative_mad"):
+                    value = values.get(key)
+                    details[key] = (
+                        value
+                        if number(value) and (value <= 1 or key == "memory_relative_mad")
+                        else None
+                    )
+                wins = values.get("wins_above_minimum_gain")
+                details["wins_above_minimum_gain"] = (
+                    wins if type(wins) is int and 0 <= wins <= repetitions else None
+                )
+                for key in (
+                    "maximum_relative_mad",
+                    "minimum_relative_improvement",
+                    "minimum_sample_seconds",
+                    "maximum_memory_regression",
+                    "maximum_runtime_regression",
+                ):
+                    value = plan.get(key)
+                    details[key] = value if number(value) else None
+                result[-1]["benchmark_details"] = details
         return result
 
 

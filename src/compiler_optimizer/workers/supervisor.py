@@ -176,11 +176,23 @@ def execute(
         + resource.getrusage(resource.RUSAGE_CHILDREN).ru_stime
     )
     counters = None
+    wall_seconds = time.perf_counter() - started
     peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss * 1024
     if measured and reason is None and _oom_count() == oom_before:
         usage = json.loads(Path("/work/run/usage.json").read_text())
         if usage["error"] or process.returncode != 0:
             raise RuntimeError("native measurement launcher failed")
+        # Keep the outer clock for enforcing deadlines, but qualify performance
+        # using only the native child's lifetime, before usage-file I/O/cleanup.
+        child_wall = usage.get("wall_seconds")
+        if (
+            type(child_wall) not in (int, float)
+            or not math.isfinite(child_wall)
+            or child_wall <= 0
+            or child_wall > wall_seconds
+        ):
+            raise RuntimeError("invalid native child wall time")
+        wall_seconds = child_wall
         returncode, peak = usage["returncode"], usage["peak_memory_bytes"]
         cpu = usage.get("cpu_seconds", cpu)
         counters = usage.get("perf")
@@ -193,7 +205,7 @@ def execute(
     return {
         "stdout": base64.b64encode(buffers["stdout"]).decode(),
         "stderr": base64.b64encode(buffers["stderr"]).decode(),
-        "wall_seconds": time.perf_counter() - started,
+        "wall_seconds": wall_seconds,
         "cpu_seconds": cpu,
         **({"perf": counters} if perf else {}),
         "peak_memory_bytes": peak,

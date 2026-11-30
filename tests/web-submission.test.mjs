@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {SubmissionFlow, STORAGE_KEY} from '../src/compiler_optimizer/web/static/submission.mjs';
+import {CUSTOM_FIELDS} from '../src/compiler_optimizer/web/static/strictness.mjs';
 
 const example = {id: 'sum-array', ready: true, target: 'linux-aarch64', example_sha256: 'a'.repeat(64)};
 function environment() {
@@ -30,6 +31,34 @@ test('persists the complete identity before upload; completed receipt prevents d
   assert.equal(env.requests.length, 1);
   assert.equal(result.body.request_id, result.receipt.task_id);
   assert.equal(JSON.stringify(result.body), env.requests[0].body);
+});
+
+test('strictness is saved for both examples and uploads and cannot change on retry', async () => {
+  for (const selection of [example, {ready: true, target: example.target,
+    package_reference: randomUUID(), package_sha256: 'b'.repeat(64)}]) {
+    const env = environment();
+    const flow = new SubmissionFlow({...env, fetcher: async () => { throw new Error('offline'); }});
+    await assert.rejects(flow.submit(selection, 'relaxed'), {code: 'uncertain_receipt'});
+    assert.equal(flow.read().body.strictness_policy, 'relaxed');
+    await new SubmissionFlow(env).submit(selection, 'strict');
+    assert.equal(JSON.parse(env.requests[0].body).strictness_policy, 'relaxed');
+    const invalid = new SubmissionFlow(environment());
+    await assert.rejects(invalid.submit(selection, 'unchecked'), {code: 'invalid_request'});
+  }
+});
+
+test('custom criteria are numeric snapshots and survive failed submission and changed inputs', async () => {
+  const env = environment();
+  const criteria = Object.fromEntries(Object.entries(CUSTOM_FIELDS).map(([key, field]) => [key, field.initial]));
+  const flow = new SubmissionFlow({...env, fetcher: async () => { throw new Error('offline'); }});
+  await assert.rejects(flow.submit(example, 'custom', criteria), {code: 'uncertain_receipt'});
+  criteria.variability_percent = 80;
+  assert.equal(flow.read().body.strictness_criteria.variability_percent, 15);
+  await new SubmissionFlow(env).submit(example, 'custom', criteria);
+  assert.equal(JSON.parse(env.requests[0].body).strictness_criteria.variability_percent, 15);
+  const invalid = environment();
+  await assert.rejects(new SubmissionFlow(invalid).submit(example, 'custom', {}), {code: 'invalid_request'});
+  assert.equal(invalid.requests.length, 0);
 });
 
 test('concurrent clicks and tabs serialize to one POST and one identity', async () => {
@@ -130,12 +159,12 @@ test('receipt storage failure still preserves the pre-upload request for recover
 
 // Execute the actual browser entry point against a minimal document/storage double.
 // This checks startup side effects rather than just testing a routing helper.
-async function startup(pathname, action, cancelResponse) {
+async function startup(pathname, action, cancelResponse, catalog, hasSaved = true) {
   const id = '253f5b32-932f-4f15-af7c-30eaa5d014b4';
   const record = {body: {schema_version: 1, request_id: id, example_id: 'sum-array',
     example_sha256: 'a'.repeat(64), target: 'linux-aarch64'}, receipt: {
     schema_version: 1, request_id: id, task_id: id, status_url: `/api/v1/tasks/${id}`}};
-  const stored = JSON.stringify(record), nodes = new Map(), requests = [], navigations = [];
+  const stored = hasSaved ? JSON.stringify(record) : null, nodes = new Map(), requests = [], navigations = [];
   const events = new Map(); let doc;
   class Element {
     constructor(tag) {
@@ -150,7 +179,12 @@ async function startup(pathname, action, cancelResponse) {
   }
   doc = {hidden: false, createElement: tag => new Element(tag), addEventListener() {},
     getElementById(id) {
-      if (!nodes.has(id)) nodes.set(id, new Element('element'));
+      if (!nodes.has(id)) {
+        const element = new Element('element');
+        if (id === 'strictness') element.value = 'balanced';
+        if (id.startsWith('custom-') && CUSTOM_FIELDS[id.slice(7)]) element.value = String(CUSTOM_FIELDS[id.slice(7)].initial);
+        nodes.set(id, element);
+      }
       return nodes.get(id);
     }};
   const globals = {
@@ -170,6 +204,8 @@ async function startup(pathname, action, cancelResponse) {
     fetch: async (url, options = {}) => {
       requests.push({url, ...options});
       if (url.endsWith('/stop') && cancelResponse) return cancelResponse;
+      if (url === '/api/v1/examples' && catalog) return {ok: true, status: 200,
+        json: async () => ({schema_version: 1, examples: catalog})};
       if (url === '/api/v1/examples') return {ok: false, status: 503,
         json: async () => ({schema_version: 1, error: {code: 'backend_unavailable'}})};
       return {ok: true, status: 200, json: async () => ({schema_version: 1, task_id: id,
@@ -202,6 +238,31 @@ test('workspace with a saved receipt does not navigate to or poll its task when 
   assert.equal(nodes.get('saved-task-link').hidden, false);
   assert.equal(nodes.get('saved-task-link').href, `/tasks/${id}`);
   assert.ok(nodes.get('notice').textContent.includes('optimizer service or durable request storage'));
+});
+
+test('custom fields open in the guide, block invalid submission, and keep selector explanations qualitative', async () => {
+  await startup('/', async ({nodes, requests}) => {
+    nodes.get('example').value = 'sum-array';
+    nodes.get('example').events.get('change')();
+    const policy = nodes.get('strictness'); policy.value = 'custom';
+    policy.events.get('change')();
+    assert.equal(nodes.get('policy-custom').hidden, false);
+    assert.equal(nodes.get('custom-policy-fields').disabled, false);
+    assert.equal(nodes.get('run').disabled, false);
+    assert.doesNotMatch(nodes.get('strictness-description').textContent, /\d/);
+    const input = nodes.get('custom-variability_percent');
+    input.value = '<script>'; input.events.get('input')();
+    assert.equal(nodes.get('run').disabled, true);
+    assert.equal(nodes.get('custom-policy-error').hidden, false);
+    assert.doesNotMatch(nodes.get('custom-policy-error').textContent, /<script>/);
+    input.value = ' 20.5 '; input.events.get('input')();
+    assert.equal(nodes.get('run').disabled, false);
+    assert.equal(nodes.get('custom-policy-error').hidden, true);
+    policy.value = 'strict'; policy.events.get('change')();
+    assert.equal(nodes.get('custom-policy-fields').disabled, true);
+    assert.doesNotMatch(nodes.get('strictness-description').textContent, /\d/);
+    assert.equal(requests.some(request => request.method === 'POST'), false);
+  }, undefined, [{...example, sources: []}], false);
 });
 
 test('an explicit saved-task permalink still reads its task without resubmission', async () => {
@@ -237,4 +298,31 @@ test('cancel reports an older backend instead of suggesting an immediate retry',
     assert.match(nodes.get('stop-status').textContent, /Restart the coordinator and web service/);
     assert.equal(nodes.get('stop-task').disabled, false);
   }, {ok: false, status: 503, json: async () => ({error: {code: 'incompatible_backend'}})});
+});
+
+test('every bundled example can be submitted and restored from browser storage', async () => {
+  for (const id of ['sum-array', 'dot-product', 'array-stats', 'matrix-multiply', 'prefix-sum', 'histogram', 'insertion-sort', 'linear-search', 'convolution', 'sum-array-slow', 'prefix-sum-slow', 'distinct-count-slow', 'inversion-count-slow']) {
+    const env = environment();
+    const record = await new SubmissionFlow(env).submit({...example, id});
+    assert.equal(JSON.parse(env.requests[0].body).example_id, id);
+    assert.deepEqual(new SubmissionFlow(env).read(), record);
+  }
+});
+
+
+test('webpage lists every catalog example and previews the selected source', async () => {
+  const catalog = ['sum-array', 'dot-product', 'array-stats', 'matrix-multiply', 'prefix-sum', 'histogram', 'insertion-sort', 'linear-search', 'convolution', 'sum-array-slow', 'prefix-sum-slow', 'distinct-count-slow', 'inversion-count-slow'].map(id => ({
+    ...example, id, label: id, description: `Description for ${id}`,
+    sources: [{name: 'main.c', text: `/* ${id} */`}],
+  }));
+  await startup('/', async ({nodes}) => {
+    const select = nodes.get('example');
+    assert.deepEqual(select.children.map(option => option.value), catalog.map(item => item.id));
+    for (const item of catalog) {
+      select.value = item.id;
+      await select.events.get('change')();
+      assert.equal(nodes.get('description').textContent, item.description);
+      assert.equal(nodes.get('sources').children[1].children[0].textContent, item.sources[0].text);
+    }
+  }, undefined, catalog);
 });

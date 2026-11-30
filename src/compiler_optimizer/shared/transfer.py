@@ -36,6 +36,9 @@ def content_reference(data):
 
 
 def validate_upload_header(header):
+    from compiler_optimizer.shared.strictness import decode_custom_policy
+
+    decode_custom_policy(header.strictness_policy, header.custom_policy_json)
     require(header.meta.schema_version == 1, "unsupported upload version")
     validate_task_id(header.meta.task_id)
     validate_task_id(header.meta.message_id)

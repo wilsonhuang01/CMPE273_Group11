@@ -43,7 +43,7 @@ class BenchmarkPlan:
     maximum_relative_mad: float = 0.10
     maximum_memory_regression: float = 0.05
     alpha: float = 0.05
-    minimum_sample_seconds: float = 0.01
+    minimum_sample_seconds: float = 0.0005
     objective: str = "runtime"
     maximum_runtime_regression: float = 0.05
 

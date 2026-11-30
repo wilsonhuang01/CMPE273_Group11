@@ -192,6 +192,14 @@ class Repository(
 
     def save_submission(self, message: pb.Submission, *, execution=None) -> bool:
         payload = encode_message(message)
+        if execution is not None:
+            from compiler_optimizer.shared.strictness import apply_strictness, decode_custom_policy
+
+            execution = apply_strictness(
+                execution,
+                message.strictness_policy,
+                decode_custom_policy(message.strictness_policy, message.custom_policy_json),
+            )
         configuration = None if execution is None else validate_workflow(execution)
         if execution is not None:
             require(

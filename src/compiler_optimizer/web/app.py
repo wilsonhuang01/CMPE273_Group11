@@ -13,6 +13,7 @@ from starlette.exceptions import HTTPException
 from starlette.staticfiles import StaticFiles
 
 from compiler_optimizer.shared.manifest import ContractError
+from compiler_optimizer.shared.strictness import unique_object, validate_policy_request
 from compiler_optimizer.shared.transfer import MAX_PACKAGE_BYTES
 from compiler_optimizer.web.adapter import Adapter, APIError, Settings, identifier
 
@@ -170,10 +171,10 @@ def create_app(adapter=None):
             if len(data) > 4096:
                 raise APIError(413, "invalid_request")
         try:
-            body = json.loads(data)
+            body = json.loads(data, object_pairs_hook=unique_object)
             if (
                 not isinstance(body, dict)
-                or set(body)
+                or set(body) - {"strictness_policy", "strictness_criteria"}
                 not in (
                     {"schema_version", "request_id", "example_id", "example_sha256", "target"},
                     {
@@ -186,9 +187,20 @@ def create_app(adapter=None):
                 )
                 or type(body["schema_version"]) is not int
                 or body["schema_version"] != 1
-                or not all(isinstance(body[k], str) for k in body if k != "schema_version")
+                or not all(
+                    isinstance(body[k], str)
+                    for k in body
+                    if k not in {"schema_version", "strictness_criteria"}
+                )
             ):
                 raise ValueError()
+            if "strictness_criteria" in body and body.get("strictness_policy") != "custom":
+                raise ValueError()
+            if "strictness_policy" in body and not body["strictness_policy"]:
+                raise ValueError()
+            validate_policy_request(
+                body.get("strictness_policy", ""), body.get("strictness_criteria")
+            )
             identifier(body["request_id"])
             import re
 
@@ -199,7 +211,7 @@ def create_app(adapter=None):
                 raise ValueError()
             if body["target"] not in {"linux-aarch64", "linux-x86_64"}:
                 raise ValueError()
-        except (ValueError, TypeError):
+        except (ValueError, TypeError, RecursionError):
             raise APIError(400, "invalid_request") from None
         request.state.request_id = body["request_id"]
         receipt = await run_in_threadpool(adapter.submit, body)

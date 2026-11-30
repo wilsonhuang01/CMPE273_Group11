@@ -89,14 +89,15 @@ def result():
         compiler=compiler(),
         hardware="Linux x86-64; example CPU; worker image and compiler recorded separately",
         success=pb.VerificationSuccess(
-            passed_test_ids=["empty", "mixed"],
+            passed_test_ids=[case["id"] for case in manifest_data()["tests"]],
             benchmarks=[
                 pb.BenchmarkMeasurement(
-                    test_id="mixed",
+                    test_id=test_id,
                     wall_seconds=[0.01, 0.011],
                     peak_memory_bytes=4096,
                     warmup_runs=1,
                 )
+                for test_id in manifest_data()["benchmark_test_ids"]
             ],
         ),
     )

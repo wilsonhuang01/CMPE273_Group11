@@ -1,6 +1,9 @@
 """Native measurement v2 integration on either supported Docker CPU architecture."""
 
+import json
 import os
+import subprocess
+from pathlib import Path
 
 import pytest
 from test_baseline_docker import package
@@ -18,6 +21,54 @@ pytestmark = [
         reason="set EVALUATION_DOCKER_TESTS=1 after building native image",
     ),
 ]
+
+
+def test_native_wall_time_excludes_launcher_setup_and_usage_writes():
+    """Compile the real launcher with delays outside the child timing boundary."""
+    root = Path(__file__).resolve().parents[1]
+    source = (root / "docker/measure.c").read_text()
+    source = source.replace("    char signal;", "    usleep(200000);\n    char signal;")
+    source = source.replace("    int descriptor =", "    usleep(200000);\n    int descriptor =")
+    script = r"""
+import json, pathlib, subprocess, sys, time
+fixture = json.load(sys.stdin)
+for name, content in fixture.items():
+    pathlib.Path('/tmp', name).write_text(content)
+subprocess.run(['clang-18', '-O2', '-Wall', '-Wextra', '-Werror',
+                '/tmp/measure.c', '-o', '/tmp/measure'], check=True)
+started = time.monotonic()
+subprocess.run(['/tmp/measure', '/bin/sleep', '0.05'], check=True)
+elapsed = time.monotonic() - started
+usage = json.loads(pathlib.Path('/work/run/usage.json').read_text())
+assert usage['error'] == usage['returncode'] == 0, usage
+assert usage['wall_seconds'] >= 0.04, usage
+assert elapsed - usage['wall_seconds'] >= 0.35, (elapsed, usage)
+"""
+    subprocess.run(
+        [
+            "docker",
+            "run",
+            "--rm",
+            "-i",
+            "--network",
+            "none",
+            "--read-only",
+            "--tmpfs",
+            "/tmp:exec",
+            "--tmpfs",
+            "/work/run",
+            "--entrypoint",
+            "python3",
+            os.environ.get("COMPILER_IMAGE", DEFAULT_IMAGES[native_target()]),
+            "-c",
+            script,
+        ],
+        input=json.dumps(
+            {"measure.c": source, "perf.h": (root / "docker/perf.h").read_text()}
+        ).encode(),
+        check=True,
+        timeout=60,
+    )
 
 
 def test_native_launcher_cannot_forge_rss_or_fork(tmp_path):

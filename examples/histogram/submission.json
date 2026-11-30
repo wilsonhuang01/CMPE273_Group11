@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "name": "histogram",
+  "language": "c17",
+  "sources": [
+    "main.c"
+  ],
+  "tests": [
+    {
+      "id": "empty",
+      "stdin": "tests/empty.in",
+      "expected_stdout": "tests/empty.out",
+      "args": []
+    },
+    {
+      "id": "mixed",
+      "stdin": "tests/mixed.in",
+      "expected_stdout": "tests/mixed.out",
+      "args": []
+    },
+    {
+      "id": "all-digits",
+      "stdin": "tests/all-digits.in",
+      "expected_stdout": "tests/all-digits.out",
+      "args": []
+    },
+    {
+      "id": "large-mixed",
+      "stdin": "tests/large-mixed.in",
+      "expected_stdout": "tests/large-mixed.out",
+      "args": []
+    },
+    {
+      "id": "large-repeated",
+      "stdin": "tests/large-repeated.in",
+      "expected_stdout": "tests/large-repeated.out",
+      "args": []
+    },
+    {
+      "id": "large-skewed",
+      "stdin": "tests/large-skewed.in",
+      "expected_stdout": "tests/large-skewed.out",
+      "args": []
+    }
+  ],
+  "benchmark_test_ids": [
+    "large-mixed",
+    "large-repeated",
+    "large-skewed"
+  ],
+  "limits": {
+    "compile_wall_seconds": 30,
+    "compile_memory_mib": 1024,
+    "run_wall_seconds": 2,
+    "run_memory_mib": 256,
+    "output_kib": 64
+  }
+}

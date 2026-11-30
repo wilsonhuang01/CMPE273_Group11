@@ -81,6 +81,13 @@ Legacy measurement-v1 execution permits two; RISC-V uses its separate four-PID
 emulator policy. The native program's process/thread limit is one. Compilation
 permits 64 PIDs including helper/compiler/linker processes.
 
+Native runtime wall time uses a monotonic clock in the launcher, from releasing
+the prepared child immediately before `execv` through its `wait4` completion. It
+includes program startup and I/O, but excludes launcher setup, usage-file writes
+and Python supervision/cleanup. The supervisor's separate outer clock still
+enforces timeouts. Rebuild the compiler image to apply this timing boundary;
+historical measurements retain their original timing and must be rerun for comparison.
+
 The helper streams bounded stdout/stderr and kills the child process group on a
 wall deadline or combined output overflow. An [independent host watchdog](sandbox.md)
 enforces an outer deadline, monitors owner heartbeats, and verifies whole-container

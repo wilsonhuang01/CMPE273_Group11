@@ -198,8 +198,16 @@ class ConcurrencyStorage:
             and sum(r[0] for r in active) + row["reservation_mib"] <= capacity.memory_mib
         )
 
+    def _retry_interrupted_measurement(self, db, task_id, proposal_id, lease_token):
+        """Release only an uncommitted measurement owned by a fenced, cleaned-up lease."""
+        db.execute(
+            "UPDATE measurement_claims SET state='retryable' "
+            "WHERE task_id=? AND proposal_id=? AND lease_token=? AND state='running'",
+            (task_id, proposal_id, lease_token),
+        )
+
     def begin_measurement(self, task_id, job_id, attempt, plan_ref):
-        """One durable claim per candidate; an interrupted measurement cannot be resampled."""
+        """Completed measurements are final; interrupted ones require recovery cleanup."""
         with self._transaction() as db:
             job, _, _ = self._verified_candidate(db, task_id, job_id, attempt)
             self._assert_managed_execution(db, task_id, job.proposal_id)

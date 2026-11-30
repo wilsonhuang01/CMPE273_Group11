@@ -18,6 +18,7 @@ from google.protobuf.json_format import ParseDict
 
 from compiler_optimizer.client import OptimizerClient, client_channel, message_json, prepare_upload
 from compiler_optimizer.shared.manifest import ContractError
+from compiler_optimizer.shared.strictness import PRESETS, validate_policy_request
 from compiler_optimizer.shared.transfer import MAX_PACKAGE_BYTES, validate_task_id
 from compiler_optimizer.shared.v1 import contracts_pb2 as pb
 from compiler_optimizer.web.evidence import EMPTY_CONTEXT, Evidence, label
@@ -30,6 +31,78 @@ from compiler_optimizer.workers.package import (
 
 ROOT = Path(__file__).resolve().parents[3]
 BUDGET = 512 * 1024**2
+EXAMPLES = {
+    "sum-array": (
+        "Integer array sum (C17)",
+        "Read a count from 0 to 200,000 followed by that many integers "
+        "from -1,000,000 to 1,000,000; print their sum.",
+    ),
+    "dot-product": (
+        "Vector dot product (C17)",
+        "Read a count from 0 to 200,000 followed by that many integer pairs "
+        "from -1,000,000 to 1,000,000; print the sum of their products.",
+    ),
+    "array-stats": (
+        "Array minimum, maximum and sum (C17)",
+        "Read a count from 1 to 200,000 followed by that many integers "
+        "from -1,000,000 to 1,000,000; print the minimum, maximum and sum.",
+    ),
+    "matrix-multiply": (
+        "Square matrix multiplication (C17)",
+        "Read a size from 1 to 128 followed by two square matrices with entries "
+        "from -1,000 to 1,000; print their matrix product.",
+    ),
+    "prefix-sum": (
+        "Prefix sums (C17)",
+        "Read 1 to 128,000 integers in [-1,000,000, 1,000,000]; print each running total.",
+    ),
+    "histogram": (
+        "Digit histogram (C17)",
+        "Read a count from 0 to 200,000 and that many digits (0 to 9); print the "
+        "frequency of each digit in order.",
+    ),
+    "insertion-sort": (
+        "Insertion sort (C17)",
+        "Read 1 to 8,192 integers in [-1,000,000, 1,000,000]; print them in ascending order.",
+    ),
+    "linear-search": (
+        "First matching index (C17)",
+        "Read a count from 0 to 200,000, a search value, then that many integers; values "
+        "are in [-1,000,000, 1,000,000]. Print the first zero-based matching index, or "
+        "-1.",
+    ),
+    "convolution": (
+        "Integer convolution (C17)",
+        "Read a length from 1 to 1,024 followed by two sequences of that length with "
+        "entries in [-1,000, 1,000]; print their full discrete convolution.",
+    ),
+    "sum-array-slow": (
+        "Array sum — intentionally inefficient (C17)",
+        "Correct but intentionally inefficient: read 0 to 16,384 integers in [-1,000,000, "
+        "1,000,000]. Unnecessarily bubble-sort the array before printing its sum; "
+        "quadratic work replaces a simple linear sum.",
+    ),
+    "prefix-sum-slow": (
+        "Prefix sums — intentionally inefficient (C17)",
+        "Correct but intentionally inefficient: read 0 to 16,384 integers in "
+        "[-1,000,000, 1,000,000]. Recompute each running total from scratch, "
+        "using quadratic work instead of a linear pass.",
+    ),
+    "distinct-count-slow": (
+        "Distinct count — intentionally inefficient (C17)",
+        "Correct but intentionally inefficient: read 0 to 16,384 integers in "
+        "[-1,000,000, 1,000,000]. Count distinct values by comparing every value "
+        "with all earlier entries, using quadratic work. Sorting and scanning would "
+        "reduce this to O(n log n).",
+    ),
+    "inversion-count-slow": (
+        "Inversion count — intentionally inefficient (C17)",
+        "Correct but intentionally inefficient: read 0 to 16,384 integers in "
+        "[-1,000,000, 1,000,000]. Count pairs i < j with value[i] > value[j] "
+        "by testing every pair in O(n squared) time. Equal values do not count. "
+        "Merge-sort-based counting would take O(n log n).",
+    ),
+}
 PACKAGE_TTL = 24 * 60 * 60
 PACKAGE_CAPACITY = 128 * 1024**2
 
@@ -150,6 +223,13 @@ class Adapter:
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             return None
 
+    def example_path(self, example_id):
+        if example_id not in EXAMPLES:
+            raise APIError(404, "example_not_found")
+        if example_id == "sum-array":
+            return self.settings.example
+        return self.settings.example.parent / example_id
+
     def list_examples(self):
         with self.database():
             pass
@@ -161,18 +241,15 @@ class Adapter:
             except grpc.RpcError as error:
                 if error.code() != grpc.StatusCode.NOT_FOUND:
                     raise
-        package = read_package(self.settings.example)
-        return {
-            "schema_version": 1,
-            "examples": [
+        examples = []
+        for example_id, (title, description) in EXAMPLES.items():
+            package = read_package(self.example_path(example_id))
+            examples.append(
                 {
-                    "id": "sum-array",
-                    "label": "Integer array sum (C17)",
+                    "id": example_id,
+                    "label": title,
                     "language": "c17",
-                    "description": (
-                        "Read a count from 0 to 100,000 followed by that many integers "
-                        "from -1,000,000 to 1,000,000; print their sum."
-                    ),
+                    "description": description,
                     "example_sha256": hashlib.sha256(package.package_bundle).hexdigest(),
                     "sources": [
                         {"name": n, "text": b.decode("utf-8")}
@@ -186,12 +263,23 @@ class Adapter:
                     "backend": "unavailable",
                     "performance_qualified": False,
                 }
-            ],
+            )
+        return {
+            "schema_version": 1,
+            "examples": examples,
         }
 
     def submit(self, body):
         identifier(body["request_id"])
-        if "package_reference" not in body and body["example_id"] != "sum-array":
+        try:
+            if "strictness_criteria" in body and body.get("strictness_policy") != "custom":
+                raise ContractError("custom criteria require the custom policy")
+            validate_policy_request(
+                body.get("strictness_policy", ""), body.get("strictness_criteria")
+            )
+        except ContractError:
+            raise APIError(400, "invalid_request") from None
+        if "package_reference" not in body and body["example_id"] not in EXAMPLES:
             raise APIError(404, "example_not_found")
         encoded = json.dumps(body, sort_keys=True)
         with self.database() as db:
@@ -225,13 +313,19 @@ class Adapter:
                         raise APIError(409, "idempotency_conflict")
                     package = package_from_files(unbundle(uploaded[1]))
                 else:
-                    package = read_package(self.settings.example)
+                    package = read_package(self.example_path(body["example_id"]))
                 data = package.package_bundle
                 digest = body.get("package_sha256", body.get("example_sha256"))
                 if hashlib.sha256(data).hexdigest() != digest:
                     raise APIError(409, "idempotency_conflict")
                 with tempfile.TemporaryDirectory() as temp:
-                    header = prepare_upload(package, Path(temp) / "request.json", body["target"])
+                    header = prepare_upload(
+                        package,
+                        Path(temp) / "request.json",
+                        body["target"],
+                        strictness_policy=body.get("strictness_policy", ""),
+                        custom_criteria=body.get("strictness_criteria"),
+                    )
                 header.meta.task_id = body["request_id"]
                 db.execute(
                     "INSERT INTO requests VALUES (?, ?, ?, ?, ?)",
@@ -364,6 +458,35 @@ class Adapter:
                 raise ValueError()
         except ValueError:
             raise APIError(502, "incompatible_backend") from None
+        acceptance_policy = None
+        if result.acceptance_policy_json:
+            try:
+                acceptance_policy = json.loads(result.acceptance_policy_json)
+                if (
+                    not isinstance(acceptance_policy, dict)
+                    or acceptance_policy.get("preset") not in {"default", "custom", *PRESETS}
+                    or set(acceptance_policy)
+                    != {
+                        "preset",
+                        "maximum_relative_mad",
+                        "minimum_relative_improvement",
+                        "maximum_memory_regression",
+                        "maximum_runtime_regression",
+                        "minimum_sample_seconds",
+                        "benchmark_alpha",
+                        "selection_alpha",
+                        "minimum_weighted_gain",
+                    }
+                    or any(
+                        type(value) not in (int, float)
+                        or not 0 <= value <= (10 if key == "minimum_sample_seconds" else 1)
+                        for key, value in acceptance_policy.items()
+                        if key != "preset"
+                    )
+                ):
+                    raise ValueError()
+            except (ValueError, TypeError):
+                raise APIError(502, "incompatible_backend") from None
         state = {
             "accepted": "queued",
             "running": "running",
@@ -508,6 +631,7 @@ class Adapter:
         return {
             "schema_version": 1,
             "task_id": task_id,
+            **({"acceptance_policy": acceptance_policy} if acceptance_policy else {}),
             "example_id": metadata.get("example_id"),
             "target": target,
             "state": state,
