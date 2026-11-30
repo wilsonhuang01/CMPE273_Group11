@@ -455,10 +455,37 @@ def test_claim_is_renewed_while_long_work_runs(submitted, monkeypatch):
         broker_factory=lambda: CohortBroker(repo),
         recovery_factory=lambda *_: None,
     )
+    # Advance the database clock only after the renewal thread has caught up.
+    # A short real-time lease can expire on a busy CI runner before it is scheduled.
+    now = [time.time_ns() // 1_000_000]
+    monkeypatch.setattr(repo, "dispatch_now", lambda db: now[0])
+    renewed = threading.Condition()
+    expiries = []
+    original_renew = repo.renew_execution_claim
+
+    def record_renewal(claim, lease_ms):
+        result = original_renew(claim, lease_ms)
+        with renewed:
+            if result:
+                expiries.append(claim["expires_ms"])
+            renewed.notify_all()
+        return result
+
+    monkeypatch.setattr(repo, "renew_execution_claim", record_renewal)
     original = worker._execute
 
     def slow(task_id, stop):
-        time.sleep(1.6)  # Longer than the lease: only renewal keeps the claim alive.
+        initial_expiry = repo.dispatch_claims()[0]["expires_ms"]
+        for elapsed in (600, 1200):
+            now[0] = initial_expiry - worker.lease_ms + elapsed
+            expected_expiry = now[0] + worker.lease_ms
+            with renewed:
+                assert renewed.wait_for(
+                    lambda expected=expected_expiry: bool(expiries) and expiries[-1] >= expected,
+                    timeout=10,
+                ), "dispatcher did not renew the active claim"
+        # Work has outlived the original lease, but the renewed claim excludes takeover.
+        assert now[0] > initial_expiry
         assert repo.claim_execution("intruder", backend="local", lease_ms=50) is None
         original(task_id, stop)
 

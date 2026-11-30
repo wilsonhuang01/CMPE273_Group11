@@ -442,12 +442,12 @@ def test_loop_continues_after_correct_but_non_improving_candidate(cohort, improv
 
 
 def test_loop_rotates_generators_and_passes_previous_failure(cohort):
-    from compiler_optimizer.agents.architecture import ExampleArchitectureBackend
+    from compiler_optimizer.agents.rules import ArchitectureRuleBackend
 
     repo, runner, task, broker, _ = cohort
     bad = Mock()
     bad.generate.side_effect = ValueError("performance generation failed")
-    architecture = Mock(wraps=ExampleArchitectureBackend())
+    architecture = Mock(wraps=ArchitectureRuleBackend())
     coordinator = DebateCoordinator(
         repo,
         runner,
