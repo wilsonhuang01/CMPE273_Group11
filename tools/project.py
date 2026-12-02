@@ -153,8 +153,14 @@ def package(destination, evidence, *, agent_states=(), images=()):
 
 
 def main():
-    if sys.argv[1:2] in (["infra"], ["release"]):  # AWS (actions Q-S); docs/aws-infrastructure.md
-        tool = {"infra": "tools/infra.py", "release": "tools/release.py"}[sys.argv[1]]
+    tools = {
+        "infra": "tools/infra.py",
+        "release": "tools/release.py",
+        "ops": "tools/operations.py",
+        "acceptance": "tools/acceptance.py",
+    }
+    if sys.argv[1:2] and sys.argv[1] in tools:  # AWS (actions Q-W); docs/aws-deployment.md
+        tool = tools[sys.argv[1]]
         env = environment()
         env["PIP_CONSTRAINT"] = str(ROOT / "constraints.txt")
         try:

@@ -96,10 +96,10 @@ git tag v0.2.0 && git push origin v0.2.0
 ## Current limits
 
 - Not yet run against an AWS account: the release stack hasn't been applied and no
-  tag has been released.
-- The staging checks confirm that the pointer names the published digests. Rolling
-  ECS services to those digests and waiting for health is action T, and worker
-  image pull is action U. Until then, "deployed to staging" means the pointer moved.
+  tag has been released. The first-time steps are in [aws-setup-guide.html](aws-setup-guide.html).
+- After promotion, `deploy-staging` runs `./project release deploy --env staging`, which
+  rolls the ECS services and worker hosts to the promoted digests and waits for health
+  ([aws-deployment.md](aws-deployment.md)). A rollback runs `deploy` again.
 - Only CRITICAL findings block. Debian/Ubuntu base images usually report HIGH and
   lower findings, and these are recorded in the manifest.
 - Model adapters keep their deterministic and replay tests in the CI gate. Release

@@ -3,6 +3,7 @@
 import json
 import math
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -61,6 +62,12 @@ class Settings:
     coordinator_ca: Path | None = None
     worker_directory: Path = Path("var/worker")
     worker_target: str = "auto"
+    worker_compiler_image: str = ""
+    worker_host_context: Path | None = None
+    cloudwatch_metrics: bool = False
+    metrics_environment: str = "local"
+    metrics_namespace: str = "CMPE273/Optimizer"
+    metrics_service: str = ""
 
     agent_backend: str = "local"
     agent_endpoints: str = ""
@@ -76,6 +83,9 @@ class Settings:
     @classmethod
     def from_env(cls, role: str, environ=None):
         env = os.environ if environ is None else environ
+        from compiler_optimizer.runtime.tls_material import materialize
+
+        env = materialize(env)
         debate_policy_json = env.get("DEBATE_POLICY_JSON", "")
         if debate_policy_json:
             from compiler_optimizer.shared.debate import DebatePolicy
@@ -186,6 +196,25 @@ class Settings:
         target = env.get("WORKER_TARGET", "auto")
         if target not in {"auto", "linux-x86_64", "linux-aarch64", "linux-riscv64"}:
             raise ValueError("unsupported WORKER_TARGET")
+        compiler_image = env.get("WORKER_COMPILER_IMAGE", "")
+        if compiler_image and not re.fullmatch(
+            r"[a-z0-9.-]+(:[0-9]+)?/[a-z0-9._/-]+@sha256:[0-9a-f]{64}", compiler_image
+        ):
+            raise ValueError("WORKER_COMPILER_IMAGE must be a repository@sha256 digest reference")
+        metrics_mode = env.get("CLOUDWATCH_METRICS", "off")
+        if metrics_mode not in ("off", "emf"):
+            raise ValueError("CLOUDWATCH_METRICS must be off or emf")
+        metric_names = {
+            key: env.get(key, default)
+            for key, default in (
+                ("METRICS_ENVIRONMENT", "local"),
+                ("METRICS_NAMESPACE", "CMPE273/Optimizer"),
+                ("METRICS_SERVICE", role),
+            )
+        }
+        for key, value in metric_names.items():
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_./-]{0,63}", value):
+                raise ValueError(f"{key} must be 1-64 letters, digits or _./-")
         if role == "coordinator" and backend == "remote" and not switches["FLEET_ENABLED"]:
             raise ValueError("remote execution requires FLEET_ENABLED")
         agent_backend = env.get("AGENT_BACKEND", "local")
@@ -259,6 +288,14 @@ class Settings:
             coordinator_ca=Path(env["COORDINATOR_CA"]) if env.get("COORDINATOR_CA") else None,
             worker_directory=Path(env.get("WORKER_DIRECTORY", "var/worker")),
             worker_target=target,
+            worker_compiler_image=compiler_image,
+            worker_host_context=Path(env["WORKER_HOST_CONTEXT"])
+            if env.get("WORKER_HOST_CONTEXT")
+            else None,
+            cloudwatch_metrics=metrics_mode == "emf",
+            metrics_environment=metric_names["METRICS_ENVIRONMENT"],
+            metrics_namespace=metric_names["METRICS_NAMESPACE"],
+            metrics_service=metric_names["METRICS_SERVICE"],
             agent_backend=agent_backend,
             agent_endpoints=endpoints,
             agent_timeout_seconds=timeout,

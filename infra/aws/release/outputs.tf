@@ -21,3 +21,8 @@ output "github_variables" {
     ECR_REGISTRY         = "${local.account_id}.dkr.ecr.${var.region}.amazonaws.com"
   }
 }
+
+output "evidence_bucket" {
+  description = "Account-level evidence bucket; environments write under <environment>/."
+  value       = aws_s3_bucket.evidence.bucket
+}

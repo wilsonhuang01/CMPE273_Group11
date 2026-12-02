@@ -1,4 +1,4 @@
-"""Traceable image releases and staged promotion (action S): `./project release <command>`.
+"""Releases: traceable images, promotion and deployment (actions S-U): `./project release`.
 
 A release is one tagged source revision (vX.Y.Z matching pyproject.toml) built into an
 `app` and a `compiler` image for linux/amd64 and linux/arm64, pushed to Amazon ECR
@@ -493,6 +493,214 @@ def verify_deployed(ssm, environment, manifest):
     return current
 
 
+# --- Rolling the environment to the pointer (actions T and U) ------------------------
+
+TASK_DEFINITION_FIELDS = (
+    "family",
+    "taskRoleArn",
+    "executionRoleArn",
+    "networkMode",
+    "containerDefinitions",
+    "volumes",
+    "placementConstraints",
+    "requiresCompatibilities",
+    "cpu",
+    "memory",
+    "runtimePlatform",
+    "ephemeralStorage",
+    "pidMode",
+    "ipcMode",
+    "proxyConfiguration",
+)
+
+
+def environment_config(ssm, environment):
+    """The non-secret references the environment stack publishes (infra/aws outputs)."""
+    try:
+        value = ssm.get_parameter(Name=f"/{PROJECT}/{environment}/environment")
+    except ssm.exceptions.ParameterNotFound as error:
+        raise ReleaseError(
+            f"{environment} has no infrastructure; run ./project infra up"
+        ) from error
+    config = json.loads(value["Parameter"]["Value"])
+    if config.get("schema_version", 0) < 3 or "control_plane" not in config:
+        raise ReleaseError(
+            f"{environment} infrastructure predates the ECS control plane; re-apply it"
+        )
+    return config
+
+
+def revision_with_image(definition, image):
+    """A register_task_definition request equal to ``definition`` except for the image."""
+    request = {key: definition[key] for key in TASK_DEFINITION_FIELDS if definition.get(key)}
+    containers = []
+    for container in definition["containerDefinitions"]:
+        containers.append({**container, "image": image})
+    request["containerDefinitions"] = containers
+    return request
+
+
+def roll_services(ecs, cluster, services, image, log=print):
+    """Register a revision with ``image`` for each service still on another image."""
+    rolled = []
+    described = ecs.describe_services(cluster=cluster, services=services)["services"]
+    for service in described:
+        current = ecs.describe_task_definition(taskDefinition=service["taskDefinition"])
+        definition = current["taskDefinition"]
+        if all(c["image"] == image for c in definition["containerDefinitions"]):
+            log(f"ECS {service['serviceName']}: already on {image}")
+            continue
+        revision = ecs.register_task_definition(**revision_with_image(definition, image))
+        arn = revision["taskDefinition"]["taskDefinitionArn"]
+        ecs.update_service(cluster=cluster, service=service["serviceName"], taskDefinition=arn)
+        rolled.append(service["serviceName"])
+        log(f"ECS {service['serviceName']}: rolling to {arn.rsplit('/', 1)[-1]}")
+    return rolled
+
+
+def rollout_problems(services, image_of):
+    """Reasons the services are not (yet) running the released image steadily."""
+    problems = []
+    for service in services:
+        name = service["serviceName"]
+        primary = [d for d in service["deployments"] if d["status"] == "PRIMARY"]
+        if not primary:
+            problems.append(f"{name}: no primary deployment")
+            continue
+        deployment = primary[0]
+        if deployment.get("rolloutState") == "FAILED":
+            raise ReleaseError(
+                f"{name}: rollout failed and ECS rolled it back "
+                f"({deployment.get('rolloutStateReason', 'no reason given')})"
+            )
+        if len(service["deployments"]) > 1 or deployment.get("rolloutState") != "COMPLETED":
+            problems.append(f"{name}: rollout {deployment.get('rolloutState', 'unknown')}")
+        if service["runningCount"] != service["desiredCount"]:
+            problems.append(f"{name}: {service['runningCount']}/{service['desiredCount']} running")
+        if image_of(deployment["taskDefinition"]) is False:
+            problems.append(f"{name}: runs another image")
+    return problems
+
+
+def wait_rollout(ecs, cluster, services, image, *, timeout=1500, poll=15, sleep=time.sleep):
+    cache = {}
+
+    def image_of(arn):
+        if arn not in cache:
+            definition = ecs.describe_task_definition(taskDefinition=arn)["taskDefinition"]
+            cache[arn] = all(c["image"] == image for c in definition["containerDefinitions"])
+        return cache[arn]
+
+    deadline = time.monotonic() + timeout
+    while True:
+        described = ecs.describe_services(cluster=cluster, services=services)["services"]
+        problems = rollout_problems(described, image_of)
+        if not problems:
+            return described
+        if time.monotonic() > deadline:
+            raise ReleaseError("services did not become stable:\n  " + "\n  ".join(problems))
+        sleep(poll)
+
+
+def target_problems(elbv2, target_group_arn, expected):
+    """With the client API enabled, every coordinator target must pass the gRPC check."""
+    if not target_group_arn:
+        return []
+    states = [
+        t["TargetHealth"]["State"]
+        for t in elbv2.describe_target_health(TargetGroupArn=target_group_arn)[
+            "TargetHealthDescriptions"
+        ]
+    ]
+    healthy = states.count("healthy")
+    if healthy < expected:
+        return [f"load balancer: {healthy} healthy coordinator targets, expected {expected}"]
+    return []
+
+
+def refresh_workers(autoscaling, group, *, wait=True, timeout=3600, poll=30, sleep=time.sleep):
+    """Replace worker hosts so they boot on the pointer's images, draining each first."""
+    described = autoscaling.describe_auto_scaling_groups(AutoScalingGroupNames=[group])
+    groups = described["AutoScalingGroups"]
+    if not groups or groups[0]["DesiredCapacity"] == 0:
+        return "skipped: no worker hosts"
+    refresh = autoscaling.start_instance_refresh(
+        AutoScalingGroupName=group,
+        Strategy="Rolling",
+        Preferences={
+            "MinHealthyPercentage": 100,
+            "MaxHealthyPercentage": 200,
+            "InstanceWarmup": 300,
+            "SkipMatching": False,
+        },
+    )["InstanceRefreshId"]
+    if not wait:
+        return f"started {refresh}"
+    deadline = time.monotonic() + timeout
+    while True:
+        status = autoscaling.describe_instance_refreshes(
+            AutoScalingGroupName=group, InstanceRefreshIds=[refresh]
+        )["InstanceRefreshes"][0]
+        if status["Status"] == "Successful":
+            return f"refreshed ({refresh})"
+        if status["Status"] in ("Failed", "Cancelled", "RollbackSuccessful", "RollbackFailed"):
+            raise ReleaseError(
+                f"worker refresh {status['Status']}: {status.get('StatusReason', '')}"
+            )
+        if time.monotonic() > deadline:
+            raise ReleaseError(f"worker refresh {refresh} still {status['Status']}")
+        sleep(poll)
+
+
+def deploy(clients, environment, *, workers=True, log=print, **wait):
+    """Roll the control plane and the workers to the release the pointer names."""
+    ssm, ecs, elbv2, autoscaling = clients
+    deployed = history(ssm, environment)
+    if not deployed:
+        raise ReleaseError(f"nothing promoted to {environment}")
+    current = deployed[-1]
+    config = environment_config(ssm, environment)
+    plane = config["control_plane"]
+    if not plane["release_ready"]:
+        raise ReleaseError(
+            f"{environment} was applied before its first release; run "
+            f"./project infra up --env {environment} once so services get a desired count"
+        )
+    image = current["images"]["app"]
+    roll_services(ecs, plane["cluster"], plane["services"], image, log=log)
+    described = wait_rollout(ecs, plane["cluster"], plane["services"], image, **wait)
+    coordinators = next(s for s in described if s["serviceName"] == "coordinator")
+    if problems := target_problems(elbv2, plane["target_group_arn"], coordinators["desiredCount"]):
+        raise ReleaseError("; ".join(problems))
+    log(f"ECS: {len(described)} services on {current['version']}")
+    if workers:
+        log(f"workers: {refresh_workers(autoscaling, config['workers']['auto_scaling_group'])}")
+    return current
+
+
+def verify_rollout(clients, environment, manifest):
+    """The pointer names the manifest, and every service runs it steadily and healthily."""
+    ssm, ecs, elbv2, _ = clients
+    current = verify_deployed(ssm, environment, manifest)
+    plane = environment_config(ssm, environment)["control_plane"]
+    image = current["images"]["app"]
+    described = ecs.describe_services(cluster=plane["cluster"], services=plane["services"])
+    cache = {}
+
+    def image_of(arn):
+        if arn not in cache:
+            definition = ecs.describe_task_definition(taskDefinition=arn)["taskDefinition"]
+            cache[arn] = all(c["image"] == image for c in definition["containerDefinitions"])
+        return cache[arn]
+
+    problems = rollout_problems(described["services"], image_of)
+    coordinators = next(s for s in described["services"] if s["serviceName"] == "coordinator")
+    problems += target_problems(elbv2, plane["target_group_arn"], coordinators["desiredCount"])
+    if problems:
+        raise ReleaseError("deployment not verified:\n  " + "\n  ".join(problems))
+    return current
+
+
 # --- Command line ----------------------------------------------------------------
 
 
@@ -549,6 +757,10 @@ def main(argv=None):
         command.add_argument("--env", required=True)
         command.add_argument("--manifest", required=True)
         command.add_argument("--actor")
+
+    roll = sub.add_parser("deploy", help="roll ECS services and worker hosts to the pointer")
+    roll.add_argument("--env", required=True)
+    roll.add_argument("--skip-workers", action="store_true")
 
     back = sub.add_parser("rollback", help="restore the previous schema-compatible release")
     back.add_argument("--env", required=True)
@@ -608,9 +820,13 @@ def main(argv=None):
             )
             print(f"PROMOTED: {pointer['version']} to {args.env}")
         elif args.command == "verify":
-            (ssm,) = _clients(["ssm"])
-            current = verify_deployed(ssm, args.env, json.loads(Path(args.manifest).read_text()))
-            print(f"VERIFIED: {args.env} runs {current['version']}")
+            clients = _clients(["ssm", "ecs", "elbv2", "autoscaling"])
+            current = verify_rollout(clients, args.env, json.loads(Path(args.manifest).read_text()))
+            print(f"VERIFIED: {args.env} runs {current['version']} on every service")
+        elif args.command == "deploy":
+            clients = _clients(["ssm", "ecs", "elbv2", "autoscaling"])
+            current = deploy(clients, args.env, workers=not args.skip_workers)
+            print(f"DEPLOYED: {current['version']} to {args.env}")
         elif args.command == "rollback":
             ssm, ecr = _clients(["ssm", "ecr"])
             pointer = rollback(ssm, ecr, args.env, args.to, args.actor)

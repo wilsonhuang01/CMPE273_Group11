@@ -2,7 +2,8 @@
 #   service – ECS control plane, agents and interface endpoints
 #   worker  – EC2 sandbox hosts
 #   data    – managed broker, cache and database (no route beyond the VPC)
-# Public subnets exist only to host the optional NAT gateway; nothing else lands there.
+# Public subnets host only the optional NAT gateway and, with the client API (action T),
+# the internet-facing load balancer. No instance or task ever gets a public address.
 
 resource "aws_vpc" "main" {
   cidr_block           = var.vpc_cidr
@@ -55,7 +56,7 @@ locals {
 # --- Optional NAT egress -----------------------------------------------------
 
 resource "aws_internet_gateway" "main" {
-  count  = var.enable_nat_gateway ? 1 : 0
+  count  = var.enable_nat_gateway || local.api_enabled ? 1 : 0
   vpc_id = aws_vpc.main.id
   tags   = { Name = local.name }
 }
@@ -70,7 +71,7 @@ resource "aws_subnet" "public" {
 }
 
 resource "aws_route_table" "public" {
-  count  = var.enable_nat_gateway ? 1 : 0
+  count  = var.enable_nat_gateway || local.api_enabled ? 1 : 0
   vpc_id = aws_vpc.main.id
   route {
     cidr_block = "0.0.0.0/0"
@@ -82,6 +83,22 @@ resource "aws_route_table" "public" {
 resource "aws_route_table_association" "public" {
   count          = var.enable_nat_gateway ? 1 : 0
   subnet_id      = aws_subnet.public[0].id
+  route_table_id = aws_route_table.public[0].id
+}
+
+# Load balancer subnets, one per availability zone (/20 blocks 13-15).
+resource "aws_subnet" "ingress" {
+  for_each                = local.api_enabled ? { for index, az in local.azs : tostring(index) => az } : {}
+  vpc_id                  = aws_vpc.main.id
+  availability_zone       = each.value
+  cidr_block              = cidrsubnet(var.vpc_cidr, local.subnet_bits, 13 + tonumber(each.key))
+  map_public_ip_on_launch = false
+  tags                    = { Name = "${local.name}-public-ingress-${each.key}", Tier = "public" }
+}
+
+resource "aws_route_table_association" "ingress" {
+  for_each       = aws_subnet.ingress
+  subnet_id      = each.value.id
   route_table_id = aws_route_table.public[0].id
 }
 

@@ -32,8 +32,9 @@ locals {
     var.expires_on == "" ? {} : { ExpiresOn = var.expires_on },
   )
 
-  # Private subnets must reach these AWS APIs to pull images, ship logs and read secrets.
-  required_endpoints = ["ecr.api", "ecr.dkr", "logs", "secretsmanager"]
+  # Private subnets must reach these AWS APIs to pull images, ship logs, read secrets
+  # and settings, and (workers) complete Auto Scaling lifecycle actions.
+  required_endpoints = ["ecr.api", "ecr.dkr", "logs", "secretsmanager", "ssm", "autoscaling"]
   missing_endpoints  = setsubtract(local.required_endpoints, var.interface_endpoints)
   endpoint_services = toset(concat(
     var.interface_endpoints,
@@ -61,6 +62,13 @@ locals {
 
   kms_deletion_window  = local.retain ? 30 : 7
   secret_recovery_days = local.retain ? 30 : 0
+
+  # Actions T and U: nothing runs until a release has been promoted to this environment.
+  release_ready = var.release_images.app != "" && var.release_images.compiler != ""
+  api_enabled   = length(var.api_allowed_cidrs) > 0
+  api_zone      = var.api_hosted_zone_id != ""
+  # Fargate and the worker hosts share the architecture that releases are validated on.
+  cpu_architecture = var.worker_architecture == "arm64" ? "ARM64" : "X86_64"
 }
 
 # Plan-time guards: fail before any change instead of after a partial apply.
@@ -98,6 +106,16 @@ resource "terraform_data" "guards" {
         for c in values(var.service_capacity) : c >= 1 && c <= 4
       ])
       error_message = "Each service_capacity value must be between 1 and 4."
+    }
+    precondition {
+      condition     = alltrue([for t in var.worker_instance_types : !can(regex("^t[0-9]", t))])
+      error_message = "Burstable (t*) instances are refused for workers: CPU credits distort measurements."
+    }
+    precondition {
+      condition = !local.api_enabled || (
+        var.api_domain_name != "" && (var.api_hosted_zone_id != "") != (var.api_certificate_arn != "")
+      )
+      error_message = "api_allowed_cidrs needs api_domain_name and exactly one of api_hosted_zone_id or api_certificate_arn."
     }
   }
 }

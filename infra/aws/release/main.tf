@@ -196,7 +196,9 @@ resource "aws_iam_role" "deployer" {
 }
 
 # The release pointer (/project/env/release) is the single deployed-release record;
-# its parameter history is the rollback list. Action T adds the ECS service updates.
+# its parameter history is the rollback list. Deploying (actions T/U) registers task
+# definition revisions with the promoted digests, rolls the environment's ECS services
+# and refreshes its worker hosts, which read the pointer at boot.
 data "aws_iam_policy_document" "deployer" {
   for_each = toset(var.deploy_environments)
   statement {
@@ -227,6 +229,48 @@ data "aws_iam_policy_document" "deployer" {
     ]
     resources = [for repository in aws_ecr_repository.image : repository.arn]
   }
+  statement {
+    sid       = "ReadServices"
+    actions   = ["ecs:DescribeServices", "ecs:DescribeTaskDefinition", "ecs:ListTasks", "ecs:DescribeTasks"]
+    resources = ["*"]
+  }
+  statement {
+    sid       = "RegisterRevisions"
+    actions   = ["ecs:RegisterTaskDefinition"]
+    resources = ["*"]
+  }
+  statement {
+    sid     = "RollServices"
+    actions = ["ecs:UpdateService"]
+    resources = [
+      "arn:${local.partition}:ecs:${var.region}:${local.account_id}:service/${var.project}-${each.key}/*",
+    ]
+  }
+  statement {
+    sid     = "PassServiceRoles"
+    actions = ["iam:PassRole"]
+    resources = [
+      "arn:${local.partition}:iam::${local.account_id}:role/${var.project}-${each.key}-*-execution",
+      "arn:${local.partition}:iam::${local.account_id}:role/${var.project}-${each.key}-*-task",
+    ]
+    condition {
+      test     = "StringEquals"
+      variable = "iam:PassedToService"
+      values   = ["ecs-tasks.amazonaws.com"]
+    }
+  }
+  statement {
+    sid       = "ReadHealth"
+    actions   = ["elasticloadbalancing:DescribeTargetHealth", "autoscaling:DescribeAutoScalingGroups", "autoscaling:DescribeInstanceRefreshes"]
+    resources = ["*"]
+  }
+  statement {
+    sid     = "RefreshWorkers"
+    actions = ["autoscaling:StartInstanceRefresh"]
+    resources = [
+      "arn:${local.partition}:autoscaling:${var.region}:${local.account_id}:autoScalingGroup:*:autoScalingGroupName/${var.project}-${each.key}-workers",
+    ]
+  }
 }
 
 resource "aws_iam_role_policy" "deployer" {
@@ -234,4 +278,82 @@ resource "aws_iam_role_policy" "deployer" {
   name     = "promote-releases"
   role     = aws_iam_role.deployer[each.key].id
   policy   = data.aws_iam_policy_document.deployer[each.key].json
+}
+
+# --- Evidence (actions V and W) ---------------------------------------------------------
+# Account-level, so tearing an environment down never removes designated evidence:
+# acceptance runs, cloud evaluations and task results preserved before teardown, under
+# <environment>/. Versioned and never overwritten in place; nothing expires automatically.
+
+resource "aws_s3_bucket" "evidence" {
+  bucket        = "${var.project}-evidence-${local.account_id}-${var.region}"
+  force_destroy = false
+}
+
+resource "aws_s3_bucket_ownership_controls" "evidence" {
+  bucket = aws_s3_bucket.evidence.id
+  rule {
+    object_ownership = "BucketOwnerEnforced"
+  }
+}
+
+resource "aws_s3_bucket_public_access_block" "evidence" {
+  bucket                  = aws_s3_bucket.evidence.id
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
+
+resource "aws_s3_bucket_versioning" "evidence" {
+  bucket = aws_s3_bucket.evidence.id
+  versioning_configuration {
+    status = "Enabled"
+  }
+}
+
+resource "aws_s3_bucket_server_side_encryption_configuration" "evidence" {
+  bucket = aws_s3_bucket.evidence.id
+  rule {
+    apply_server_side_encryption_by_default {
+      sse_algorithm = "AES256"
+    }
+  }
+}
+
+resource "aws_s3_bucket_lifecycle_configuration" "evidence" {
+  bucket = aws_s3_bucket.evidence.id
+  rule {
+    id     = "abandoned-uploads"
+    status = "Enabled"
+    filter {}
+    abort_incomplete_multipart_upload {
+      days_after_initiation = 1
+    }
+  }
+  depends_on = [aws_s3_bucket_versioning.evidence]
+}
+
+data "aws_iam_policy_document" "evidence" {
+  statement {
+    sid       = "DenyInsecureTransport"
+    effect    = "Deny"
+    actions   = ["s3:*"]
+    resources = [aws_s3_bucket.evidence.arn, "${aws_s3_bucket.evidence.arn}/*"]
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+    condition {
+      test     = "Bool"
+      variable = "aws:SecureTransport"
+      values   = ["false"]
+    }
+  }
+}
+
+resource "aws_s3_bucket_policy" "evidence" {
+  bucket     = aws_s3_bucket.evidence.id
+  policy     = data.aws_iam_policy_document.evidence.json
+  depends_on = [aws_s3_bucket_public_access_block.evidence]
 }

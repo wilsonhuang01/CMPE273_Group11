@@ -1,0 +1,546 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AWS setup guide — compiler optimizer (actions S–W)</title>
+<style>
+  :root {
+    --bg: #fbfbfa; --fg: #1f2328; --muted: #5b6470; --line: #d9dde3; --card: #ffffff;
+    --accent: #1f5fbf; --code: #f3f4f6; --warn-bg: #fff7e6; --warn: #8a5a00;
+    --ok-bg: #eef8f0; --ok: #1d6b34; --stop-bg: #fdeeee; --stop: #9b1c1c;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #15171a; --fg: #e6e8eb; --muted: #9aa3ad; --line: #2e333a; --card: #1c1f23;
+      --accent: #7fb0ff; --code: #23272d; --warn-bg: #2d2413; --warn: #f0c36b;
+      --ok-bg: #16281c; --ok: #8fd6a2; --stop-bg: #2e1717; --stop: #f2a0a0;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+         font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  .layout { display: grid; grid-template-columns: 260px minmax(0, 1fr); max-width: 1200px; margin: 0 auto; }
+  nav { position: sticky; top: 0; align-self: start; height: 100vh; overflow-y: auto;
+        padding: 24px 16px; border-right: 1px solid var(--line); font-size: 14px; }
+  nav h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 18px 0 6px; }
+  nav a { display: block; color: var(--fg); text-decoration: none; padding: 3px 6px; border-radius: 4px; }
+  nav a:hover { background: var(--code); }
+  nav a.done { color: var(--muted); text-decoration: line-through; }
+  main { padding: 32px 40px 80px; min-width: 0; }
+  h1 { font-size: 30px; margin: 0 0 6px; }
+  h2.part { margin-top: 48px; padding-top: 12px; border-top: 2px solid var(--line); font-size: 22px; }
+  .lead { color: var(--muted); max-width: 70ch; }
+  section.step { background: var(--card); border: 1px solid var(--line); border-radius: 8px;
+                 padding: 18px 22px; margin: 18px 0; }
+  section.step h3 { margin: 0 0 8px; font-size: 18px; display: flex; gap: 10px; align-items: baseline; }
+  section.step h3 .n { color: var(--accent); font-variant-numeric: tabular-nums; min-width: 2.2em; }
+  section.step h3 label { margin-left: auto; font-size: 13px; font-weight: normal; color: var(--muted); cursor: pointer; white-space: nowrap; }
+  section.step.done { opacity: .6; }
+  pre { background: var(--code); padding: 12px 14px; border-radius: 6px; overflow-x: auto;
+        font: 13.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; position: relative; }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .92em;
+         background: var(--code); padding: 1px 4px; border-radius: 3px; }
+  pre code { background: none; padding: 0; }
+  button.copy { position: absolute; top: 6px; right: 6px; font-size: 12px; padding: 2px 8px;
+                border: 1px solid var(--line); background: var(--card); color: var(--muted);
+                border-radius: 4px; cursor: pointer; }
+  .note, .warn, .ok, .stop { border-radius: 6px; padding: 10px 14px; margin: 12px 0; font-size: 15px; }
+  .note { background: var(--code); }
+  .warn { background: var(--warn-bg); color: var(--warn); }
+  .ok { background: var(--ok-bg); color: var(--ok); }
+  .stop { background: var(--stop-bg); color: var(--stop); }
+  table { border-collapse: collapse; width: 100%; margin: 10px 0; font-size: 14.5px; }
+  th, td { border: 1px solid var(--line); padding: 6px 10px; text-align: left; vertical-align: top; }
+  th { background: var(--code); }
+  .tag { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 10px;
+         border: 1px solid var(--line); color: var(--muted); margin-left: 6px; }
+  .progress { font-size: 13px; color: var(--muted); margin-top: 14px; }
+  @media (max-width: 860px) {
+    .layout { grid-template-columns: 1fr; }
+    nav { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--line); }
+    main { padding: 20px; }
+  }
+  @media print { nav, button.copy, label { display: none; } .layout { display: block; } section.step { break-inside: avoid; } }
+</style>
+</head>
+<body>
+<div class="layout">
+<nav id="toc">
+  <strong>AWS setup guide</strong>
+  <div class="progress" id="progress"></div>
+</nav>
+<main>
+<h1>AWS setup guide</h1>
+<p class="lead">
+  The first-time steps that need an AWS account, a domain or GitHub settings, in order. The code,
+  Terraform and tests for actions S–W are already on <code>feat/release-pipeline</code>
+  and pass offline (<code>./project infra check</code>, <code>pytest tests/test_cloud_deployment.py</code>).
+  None of the steps below has been run yet. Run them from the repository root on a Mac or Linux
+  machine. Checkboxes save your progress in this browser.
+</p>
+
+<div class="warn">
+  <strong>Cost.</strong> From step 9 onward, staging bills by the hour: NAT or interface endpoints, RDS, Amazon MQ,
+  ElastiCache, the load balancer, Fargate tasks and EC2 workers. Expect roughly <strong>$9–11 per day</strong>
+  for staging with two workers (see <a href="#cost">cost</a>). Tear down with step 25 when you are not using it.
+</div>
+
+<div class="note">
+  <strong>Placeholders.</strong> <code>&lt;ACCOUNT&gt;</code> is your 12-digit AWS account ID,
+  <code>&lt;REGION&gt;</code> is the region (the configs use <code>us-west-2</code>), and
+  <code>api.example.org</code> is the DNS name you will give the client endpoint.
+</div>
+
+<!-- ============================================================== -->
+<h2 class="part" id="part-a">A. Before you start</h2>
+
+<section class="step" id="s1">
+<h3><span class="n">1</span> Tools and access</h3>
+<table>
+  <tr><th>Tool</th><th>Version</th><th>Check</th></tr>
+  <tr><td>Terraform</td><td>1.5.7 or newer 1.x</td><td><code>terraform version</code></td></tr>
+  <tr><td>AWS CLI v2</td><td>any recent</td><td><code>aws --version</code></td></tr>
+  <tr><td>Python venv for this repo</td><td>3.11+</td><td><code>./project test</code> works</td></tr>
+  <tr><td>openssl</td><td>OpenSSL or macOS LibreSSL</td><td><code>openssl version</code> (used to issue internal TLS certificates)</td></tr>
+  <tr><td>Session Manager plugin</td><td>optional</td><td>only for shell access to worker hosts</td></tr>
+  <tr><td>git, with push rights to the GitHub repository</td><td></td><td>tags trigger releases</td></tr>
+</table>
+<p>Sign in with an AWS identity that can create IAM roles, VPCs, RDS, MQ, ElastiCache, ECS, EC2, ELB, ACM,
+Route 53, KMS, Secrets Manager, SSM, CloudWatch, SNS, Budgets and S3 (an administrator role in a
+sandbox account is simplest). Short-lived credentials work best, for example SSO:</p>
+<pre><code>aws configure sso            # once
+aws sso login --profile cmpe273
+export AWS_PROFILE=cmpe273 AWS_REGION=us-west-2
+aws sts get-caller-identity  # note the Account value</code></pre>
+<p>Confirm the offline checks still pass on this checkout:</p>
+<pre><code>./project infra check
+.venv/bin/python -m pytest -q tests/test_cloud_deployment.py</code></pre>
+</section>
+
+<section class="step" id="s2">
+<h3><span class="n">2</span> Account quotas and settings</h3>
+<ul>
+  <li><strong>EC2 vCPU quota.</strong> Staging workers are <code>c7g.large</code> / <code>c6g.large</code> (2 vCPU each, Graviton).
+    Check <em>Service Quotas → EC2 → Running On-Demand Standard instances</em>: you need at least
+    8 vCPUs (two workers plus two during an instance refresh). New accounts sometimes start lower.</li>
+  <li><strong>Elastic IPs / NAT.</strong> Staging uses interface endpoints, not a NAT gateway, so no Elastic IP is needed.</li>
+  <li><strong>Cost Explorer.</strong> Open <em>Billing → Cost Explorer</em> once to enable it. Data appears within 24 h.</li>
+  <li><strong>Bedrock</strong> (optional). Only needed if you set <code>enable_bedrock</code>. Otherwise agents run deterministic models.</li>
+</ul>
+</section>
+
+<section class="step" id="s3">
+<h3><span class="n">3</span> Pick the client endpoint's domain</h3>
+<p>Clients reach the coordinator over HTTPS/2 gRPC on <code>api.&lt;your domain&gt;:443</code>. There are two options:</p>
+<table>
+  <tr><th>Option</th><th>You set</th><th>Terraform does</th></tr>
+  <tr><td><strong>A. Route 53 hosted zone</strong> (simplest)</td>
+      <td><code>api_domain_name</code>, <code>api_hosted_zone_id</code></td>
+      <td>issues and validates the ACM certificate and creates the DNS alias</td></tr>
+  <tr><td><strong>B. DNS elsewhere</strong></td>
+      <td><code>api_domain_name</code>, <code>api_certificate_arn</code> (an ISSUED ACM cert in the same region)</td>
+      <td>uses the certificate. You create a CNAME to the load balancer (step 10)</td></tr>
+</table>
+<p>For option A: <em>Route 53 → Hosted zones</em>, create or choose the zone, and copy its ID (for example <code>Z0123456789ABCDEF</code>).
+For option B: <em>ACM → Request certificate</em> for <code>api.example.org</code> with DNS validation, add the CNAME it shows
+at your DNS provider, wait for <em>Issued</em>, and copy the ARN.</p>
+<p>Also note your public IP ranges, because the endpoint is never open to the whole internet:</p>
+<pre><code>curl -s https://checkip.amazonaws.com    # e.g. 203.0.113.7 → "203.0.113.7/32"</code></pre>
+</section>
+
+<!-- ============================================================== -->
+<h2 class="part" id="part-b">B. State storage and the release stack (action S)</h2>
+
+<section class="step" id="s4">
+<h3><span class="n">4</span> Local settings file <span class="tag">git-ignored</span></h3>
+<p>Create <code>infra/aws/config/local.tfvars.json</code>. It holds personal or sensitive settings that must not be committed.
+<code>./project infra</code> refuses these keys in the committed tfvars.</p>
+<pre><code>cp infra/aws/config/local.tfvars.json.example infra/aws/config/local.tfvars.json</code></pre>
+<p>Then edit it, using option A <em>or</em> option B from step 3:</p>
+<pre><code>{
+  "cost_owner": "cmpe273-group11",
+  "budget_alert_emails": ["you@example.org"],
+  "alarm_emails": ["you@example.org"],
+  "api_allowed_cidrs": ["203.0.113.7/32"],
+  "api_domain_name": "api.example.org",
+  "api_hosted_zone_id": "Z0123456789ABCDEF"
+  // option B instead: "api_certificate_arn": "arn:aws:acm:us-west-2:&lt;ACCOUNT&gt;:certificate/…"
+}</code></pre>
+<div class="note">Remove the <code>//</code> comment line. JSON allows no comments. Without
+<code>api_allowed_cidrs</code> no load balancer is created, and everything still works from inside the VPC.
+<code>0.0.0.0/0</code> is refused.</div>
+<div class="stop">Never put passwords, tokens or keys in any tfvars file. <code>infra up</code> generates all credentials into Secrets Manager.</div>
+</section>
+
+<section class="step" id="s5">
+<h3><span class="n">5</span> Bootstrap Terraform state</h3>
+<p>This creates the encrypted, versioned state bucket and lock table, then writes <code>infra/aws/config/backend.json</code> (git-ignored).</p>
+<pre><code>./project infra bootstrap --region us-west-2 --cost-owner cmpe273-group11</code></pre>
+<div class="ok">Check: <code>cat infra/aws/config/backend.json</code> shows <code>cmpe273-optimizer-tfstate-&lt;ACCOUNT&gt;-us-west-2</code>.</div>
+</section>
+
+<section class="step" id="s6">
+<h3><span class="n">6</span> Apply the release stack</h3>
+<p>This creates the ECR repositories, the GitHub OIDC publisher and deployer roles, and the account-level evidence bucket.
+First check <code>infra/aws/config/release.tfvars.json</code>:</p>
+<ul>
+  <li><code>github_repository</code> is the repository that will push tags (currently <code>wilsonhuang01/CMPE273_Group11</code>).
+    Change it if releases come from a fork.</li>
+  <li>If the account already has a GitHub OIDC provider (<em>IAM → Identity providers →
+    token.actions.githubusercontent.com</em>), set <code>create_github_oidc_provider</code> to <code>false</code>.</li>
+</ul>
+<pre><code>./project infra release-plan      # review var/infra/release-apply.txt
+./project infra release-up
+./project infra release-output    # JSON with the values for step 7</code></pre>
+<div class="ok">Check: the output contains <code>github_variables</code>, <code>deployer_role_arns.staging</code> and
+<code>evidence_bucket</code> (<code>cmpe273-optimizer-evidence-&lt;ACCOUNT&gt;-us-west-2</code>).</div>
+</section>
+
+<section class="step" id="s7">
+<h3><span class="n">7</span> GitHub repository variables and the <code>staging</code> environment</h3>
+<p>In GitHub: <em>Settings → Secrets and variables → Actions → <strong>Variables</strong></em> tab (these are variables, not secrets):</p>
+<table>
+  <tr><th>Variable</th><th>Value from <code>release-output</code></th></tr>
+  <tr><td><code>AWS_REGION</code></td><td><code>github_variables.AWS_REGION</code></td></tr>
+  <tr><td><code>AWS_RELEASE_ROLE_ARN</code></td><td><code>github_variables.AWS_RELEASE_ROLE_ARN</code> (publisher role)</td></tr>
+  <tr><td><code>ECR_REGISTRY</code></td><td><code>github_variables.ECR_REGISTRY</code> (<code>&lt;ACCOUNT&gt;.dkr.ecr.us-west-2.amazonaws.com</code>)</td></tr>
+  <tr><td><code>ARM64_RUNNER</code> <span class="tag">optional</span></td><td>only for a private repository: the label of a larger arm64 runner.
+    Public repositories use the free <code>ubuntu-24.04-arm</code>.</td></tr>
+</table>
+<p>Then <em>Settings → Environments → New environment</em>, name it exactly <code>staging</code>:</p>
+<ul>
+  <li>Add the environment variable <code>AWS_DEPLOY_ROLE_ARN</code> with the value <code>deployer_role_arns.staging</code>.</li>
+  <li>Optional: <em>Required reviewers</em>, if promotion should wait for approval.</li>
+  <li>Optional: <em>Deployment branches and tags</em> → allow tags matching <code>v*.*.*</code>.</li>
+</ul>
+<p>With the GitHub CLI instead:</p>
+<pre><code>gh variable set AWS_REGION --body us-west-2
+gh variable set AWS_RELEASE_ROLE_ARN --body "arn:aws:iam::&lt;ACCOUNT&gt;:role/…"
+gh variable set ECR_REGISTRY --body "&lt;ACCOUNT&gt;.dkr.ecr.us-west-2.amazonaws.com"
+gh api -X PUT repos/{owner}/{repo}/environments/staging
+gh variable set AWS_DEPLOY_ROLE_ARN --env staging --body "arn:aws:iam::&lt;ACCOUNT&gt;:role/…"</code></pre>
+</section>
+
+<section class="step" id="s8">
+<h3><span class="n">8</span> Activate the cost allocation tag</h3>
+<p><em>Billing → Cost allocation tags → User-defined</em>: activate <code>CostScope</code> (and <code>Environment</code>).
+The tag appears only after resources carrying it exist, so you may need to come back after step 9.
+<code>./project acceptance cost</code> needs it to price a run.</p>
+</section>
+
+<!-- ============================================================== -->
+<h2 class="part" id="part-c">C. Staging environment (actions Q, R, T, U, V)</h2>
+
+<section class="step" id="s9">
+<h3><span class="n">9</span> Create staging (first apply, no services yet)</h3>
+<pre><code>./project infra plan --env staging     # review var/infra/staging-apply.txt
+./project infra up --env staging</code></pre>
+<p>This creates the VPC and endpoints, KMS keys, RDS PostgreSQL, Amazon MQ, ElastiCache and the artifact bucket (Q/R).
+It also creates the ECS cluster, Cloud Map, load balancer and certificate (T), the worker launch template and Auto Scaling group (U),
+and the log groups, SNS topic, dashboard and budget (V). After the apply it:</p>
+<ul>
+  <li>generates every credential into Secrets Manager and configures the broker and cache users;</li>
+  <li>creates the internal CA in memory, signs the coordinator and agent certificates, stores them, then discards the CA key.</li>
+</ul>
+<div class="note">There is no release yet, so every ECS service and the worker group stay at <strong>0</strong>,
+and service alarms are not created. That is expected. Plan for 20–40 minutes (RDS and MQ are slow).</div>
+<div class="ok">Check:</div>
+<pre><code>./project infra output --env staging | python3 -m json.tool | head -60
+# control_plane.release_ready == false, api_endpoint == "api.example.org:443"
+./project infra validate --env staging   # broker, cache, database and artifacts from inside the VPC</code></pre>
+</section>
+
+<section class="step" id="s10">
+<h3><span class="n">10</span> Confirm emails and DNS</h3>
+<ul>
+  <li>AWS sends <em>“AWS Notification – Subscription Confirmation”</em> to each <code>alarm_emails</code> address. Click
+    <strong>Confirm subscription</strong>. Unconfirmed addresses get no alarms.</li>
+  <li>Option A: check <code>dig +short api.example.org</code> returns load balancer addresses.</li>
+  <li>Option B: create a CNAME <code>api.example.org → &lt;load balancer DNS name&gt;</code> at your DNS provider.
+    Find the name under <em>EC2 → Load balancers → cmpe273-optimizer-staging-api</em>.</li>
+</ul>
+</section>
+
+<!-- ============================================================== -->
+<h2 class="part" id="part-d">D. First release and deployment</h2>
+
+<section class="step" id="s11">
+<h3><span class="n">11</span> Merge, then tag the first release</h3>
+<p>Merge <code>feat/release-pipeline</code> into <code>main</code> first (the workflow files must be on the tagged commit). Then bump
+<code>version</code> in <code>pyproject.toml</code> (currently <code>0.1.0</code>), merge that, and tag the same version:</p>
+<pre><code>git checkout main &amp;&amp; git pull
+git tag v0.2.0 &amp;&amp; git push origin v0.2.0</code></pre>
+<p>Watch <em>Actions → Release</em>. The run checks the tag against the version, builds amd64 and arm64 images natively,
+writes the manifest, waits for ECR scans, and then runs <code>deploy-staging</code>
+(after approval, if you added reviewers).</p>
+<div class="warn"><strong>The first run is expected to stop partway.</strong> <code>promote</code> moves the release pointer,
+but <code>release deploy</code> refuses because the services were created with 0 tasks (<code>release_ready</code> is false).
+The job then rolls back the pointer. Step 12 fixes this. Later releases go straight through.</div>
+<p>If you'd rather avoid a red first run, you can promote from your machine with the downloaded manifest
+(<em>workflow run → Artifacts → release-manifest</em>):</p>
+<pre><code>./project release promote --env staging --manifest release-manifest.json</code></pre>
+</section>
+
+<section class="step" id="s12">
+<h3><span class="n">12</span> Apply staging again so the services start</h3>
+<p>Once a pointer exists, <code>infra up</code> reads its digests and sets the real desired counts. Re-promote first if the workflow rolled back:</p>
+<pre><code>./project release status --env staging       # the pointer should name v0.2.0
+./project infra up --env staging             # services and workers start, alarms appear
+./project release deploy --env staging       # roll to the digests and wait for health
+./project release verify --env staging --manifest release-manifest.json</code></pre>
+<p>From now on, every <code>vX.Y.Z</code> tag promotes and deploys to staging automatically, and a failed check rolls back
+and redeploys the previous release.</p>
+<div class="ok">Check: <em>ECS → cmpe273-optimizer-staging</em> shows 8 services Running (coordinator, scheduler, six agents).
+<em>EC2 → Target groups</em> shows coordinator targets healthy. <em>EC2 → Auto Scaling groups → cmpe273-optimizer-staging-workers</em>
+has InService instances.</div>
+</section>
+
+<section class="step" id="s13">
+<h3><span class="n">13</span> Two workers for the U completion check</h3>
+<p>Staging runs one worker by default. Action U is complete only when two real hosts register and work. In
+<code>infra/aws/config/staging.tfvars.json</code> set:</p>
+<pre><code>"worker_capacity": {"min": 0, "desired": 2, "max": 3}</code></pre>
+<pre><code>./project infra up --env staging
+./project ops status --env staging     # two hosts InService, two workers ready</code></pre>
+<p>(Keep <code>max</code> one above <code>desired</code> so a rolling refresh can add a replacement first.)</p>
+</section>
+
+<!-- ============================================================== -->
+<h2 class="part" id="part-e">E. Validate</h2>
+
+<section class="step" id="s14">
+<h3><span class="n">14</span> Smoke test through the public endpoint</h3>
+<pre><code>./project ops smoke --env staging</code></pre>
+<p>It checks that the gRPC health check is SERVING and that an unauthenticated call is refused. Then it submits
+<code>examples/sum-array</code>, waits for the decision, downloads the result and records everything under
+<code>var/ops/staging/</code>.</p>
+<p>From a Mac client by hand (the token stays in an environment variable, never in a file):</p>
+<pre><code>export OPTIMIZER_API_TOKEN="$(aws secretsmanager get-secret-value \
+  --secret-id cmpe273-optimizer/staging/optimizer-api-token --query SecretString --output text)"
+./project client --endpoint api.example.org:443 --tls \
+  submit examples/sum-array --request-file var/sum-array.request.json --wait
+./project client --endpoint api.example.org:443 --tls download &lt;TASK_ID&gt; --output var/result
+unset OPTIMIZER_API_TOKEN</code></pre>
+</section>
+
+<section class="step" id="s15">
+<h3><span class="n">15</span> Monitoring: alarms, dashboard, trace</h3>
+<pre><code>./project ops alarm-test --env staging          # sets the queue-age alarm to ALARM; CloudWatch resets it on its next evaluation
+./project ops trace --env staging --task-id &lt;TASK_ID&gt;</code></pre>
+<ul>
+  <li>An alarm email arrives within a few minutes of <code>alarm-test</code>.</li>
+  <li><em>CloudWatch → Dashboards → cmpe273-optimizer-staging</em> shows tasks, queue age, fleet, dependencies and errors.
+    Metrics appear about 2 minutes after the services start.</li>
+  <li><code>trace</code> prints the path from submission to the final decision, including the worker host's identity.</li>
+</ul>
+</section>
+
+<section class="step" id="s16">
+<h3><span class="n">16</span> Backup and restore check</h3>
+<pre><code>./project ops snapshot --env staging            # manual RDS snapshot + backup status
+./project ops restore-check --env staging       # point-in-time restore to a temporary instance,
+                                                # checks schema, rows and every artifact, then deletes it</code></pre>
+<p>Allow 30–45 minutes. Add <code>--to-time 2026-12-02T18:00:00Z</code> for a specific point, or <code>--keep</code> to inspect the instance (delete it yourself afterwards).</p>
+</section>
+
+<!-- ============================================================== -->
+<h2 class="part" id="part-f">F. Acceptance: failover, scaling and evaluation (action W)</h2>
+
+<section class="step" id="s17">
+<h3><span class="n">17</span> Fault and scaling scenarios</h3>
+<div class="warn">This injects real faults: it stops tasks, terminates instances and reboots the broker, cache and database.
+Use staging only. The tool refuses retained environments. Allow 4–6 hours for <code>all</code>.</div>
+<pre><code>./project acceptance baseline --env staging                                    # no faults, a reference run
+./project acceptance all --env staging --i-understand-this-injects-faults</code></pre>
+<p>Or one scenario at a time: <code>coordinator-loss</code>, <code>worker-crash</code>, <code>worker-drain</code>,
+<code>broker-interruption</code>, <code>cache-loss</code>, <code>database-failover</code>, <code>duplicate-delivery</code>,
+<code>scaling</code>, <code>concurrency</code>, <code>restore</code>.
+Targets are in <code>infra/aws/config/acceptance-targets.json</code>. Results go to <code>var/acceptance/staging/&lt;run&gt;/</code>
+and to the evidence bucket.</p>
+<div class="ok">Check: <code>summary.json</code> has <code>"passed": true</code> for each scenario, with recovery seconds within target.</div>
+</section>
+
+<section class="step" id="s18">
+<h3><span class="n">18</span> Cloud evaluation</h3>
+<pre><code>./project acceptance evaluate --env staging --trials 3 --run &lt;same run name&gt;</code></pre>
+<p>This moves one worker to standby so nothing else runs on it, runs the single- versus multi-agent evaluation there
+through SSM, and stores the report together with the host identity. It then returns the host to service.</p>
+</section>
+
+<section class="step" id="s19">
+<h3><span class="n">19</span> Cost of the run <span class="tag">about 24 h later</span></h3>
+<pre><code>./project acceptance cost --env staging --run &lt;run name&gt;</code></pre>
+<p>This reads Cost Explorer filtered by the <code>CostScope</code> tag (step 8) for the run window.</p>
+</section>
+
+<!-- ============================================================== -->
+<h2 class="part" id="part-g">G. Runbook drills</h2>
+
+<section class="step" id="s20">
+<h3><span class="n">20</span> Rollback drill</h3>
+<p>After a second release exists (for example <code>v0.2.1</code>):</p>
+<pre><code>./project release rollback --env staging        # previous schema-compatible release
+./project release deploy --env staging
+./project release status --env staging</code></pre>
+<p>Or from GitHub: <em>Actions → Release → Run workflow</em>, environment <code>staging</code>, leaving the version empty.</p>
+</section>
+
+<section class="step" id="s21">
+<h3><span class="n">21</span> Rotation and worker replacement</h3>
+<pre><code>./project infra rotate --env staging --secret tls     # new CA + certs, services redeploy
+./project infra rotate --env staging --secret all     # broker, cache, database and TLS
+./project ops replace-worker --env staging --instance-id i-0123…   # drains, then replaces
+./project ops refresh-workers --env staging                        # rolling replacement of all hosts</code></pre>
+</section>
+
+<section class="step" id="s22">
+<h3><span class="n">22</span> Shell on a worker (only if needed)</h3>
+<pre><code>aws ssm start-session --target i-0123…
+sudo journalctl -u compiler-worker -u compiler-worker-lifecycle --since -1h</code></pre>
+<p>There is no SSH. Worker logs are also in <code>/cmpe273-optimizer/staging/workers</code>.</p>
+</section>
+
+<!-- ============================================================== -->
+<h2 class="part" id="part-h">H. Finish</h2>
+
+<section class="step" id="s23">
+<h3><span class="n">23</span> Record what happened</h3>
+<p>Copy the acceptance <code>summary.json</code>, the smoke record and the restore-check result into
+<code>docs/evidence/</code> (or link to the evidence bucket). Update <code>backlog/index.html</code>: S–W from
+“implemented, not applied” to Done, with the measured numbers.</p>
+</section>
+
+<section class="step" id="s24">
+<h3><span class="n">24</span> Preserve evidence</h3>
+<pre><code>./project ops preserve-evidence --env staging --task-id &lt;TASK_ID&gt; [--task-id …]</code></pre>
+<p>This copies task results, traces and configuration into the evidence bucket, which survives teardown.</p>
+</section>
+
+<section class="step" id="s25">
+<h3><span class="n">25</span> Tear down staging</h3>
+<pre><code>./project infra down --env staging</code></pre>
+<p>This deletes everything in the environment. The state bucket, the release stack (ECR, roles) and the evidence bucket remain.
+To remove those too, at the very end of the project:</p>
+<pre><code>./project infra release-down
+./project infra bootstrap --destroy</code></pre>
+<div class="note">Recreate staging any time with step 9 followed by <code>infra up</code> (a pointer already exists, so services start).</div>
+</section>
+
+<!-- ============================================================== -->
+<h2 class="part" id="production">Production (later)</h2>
+<ul>
+  <li>Add <code>production</code> to <code>deploy_environments</code> in <code>release.tfvars.json</code>, run <code>release-up</code>, and create a
+    <code>production</code> GitHub environment with its deployer role and required reviewers.
+    Add <code>production</code> to the rollback workflow's environment options.</li>
+  <li><code>production.tfvars.json</code> uses Multi-AZ RDS, an active/standby broker, cache failover, Object Lock, a NAT gateway
+    and retention. <code>infra down</code> needs <code>--confirm-protected production</code>.</li>
+  <li>Promote a staging-verified manifest: <code>./project release promote --env production --manifest …</code>, then <code>release deploy</code>.</li>
+  <li>Use a separate domain (for example <code>api.prod.example.org</code>) and alarm list in a local tfvars on the operator's machine.</li>
+  <li>Acceptance fault injection is refused there by design.</li>
+</ul>
+
+<h2 class="part" id="cost">Cost estimate (us-west-2, on-demand, rough)</h2>
+<table>
+  <tr><th>Item</th><th>Staging per day</th></tr>
+  <tr><td>Interface endpoints (11 × 1 AZ)</td><td>~$2.70</td></tr>
+  <tr><td>RDS db.t4g.micro single-AZ + 20 GB</td><td>~$0.50</td></tr>
+  <tr><td>Amazon MQ mq.t3.micro single instance</td><td>~$0.70</td></tr>
+  <tr><td>ElastiCache t4g.micro</td><td>~$0.40</td></tr>
+  <tr><td>Load balancer</td><td>~$0.60</td></tr>
+  <tr><td>Fargate: 8 small ARM tasks</td><td>~$1.80</td></tr>
+  <tr><td>EC2 workers: 2 × c7g.large</td><td>~$3.50</td></tr>
+  <tr><td>CloudWatch, KMS, Secrets, S3</td><td>~$0.50</td></tr>
+  <tr><th>Total</th><th>≈ $11/day (≈ $9 with one worker)</th></tr>
+</table>
+<p>These are estimates from list prices, not measured. The budgets in the tfvars are dev $220, staging $340 and production $1,100 per month.
+Use <code>acceptance cost</code> for real numbers.</p>
+
+<h2 class="part" id="trouble">Troubleshooting</h2>
+<table>
+  <tr><th>Symptom</th><th>Likely cause and fix</th></tr>
+  <tr><td><code>release deploy</code>: “no release is deployed” / release_ready false</td>
+      <td>Services were created before a pointer existed. Run <code>infra up</code> again (step 12).</td></tr>
+  <tr><td>GitHub job: “Not authorized to perform sts:AssumeRoleWithWebIdentity”</td>
+      <td>The repository in <code>release.tfvars.json</code> doesn't match, the <code>staging</code> environment name is wrong, or the variable is set
+      at repository level instead of on the environment.</td></tr>
+  <tr><td>ECS task stops with a health check failure on the first deploy</td>
+      <td>Check the logs in <code>/cmpe273-optimizer/staging/ecs/&lt;service&gt;</code>. If the <code>state</code> volume is not writable, the
+      Fargate ephemeral-volume ownership assumption (docs/aws-deployment.md, Limits) doesn't hold. Report it.</td></tr>
+  <tr><td>Load balancer targets unhealthy</td>
+      <td>The coordinator isn't ready (dependencies) or the certificate is wrong. <code>ops status</code> and the coordinator log show which.</td></tr>
+  <tr><td>Worker instances launch and terminate repeatedly</td>
+      <td>The launch hook abandoned them: the worker never became ready. Check <code>/cmpe273-optimizer/staging/workers</code>, or the instance
+      console output, for image pull, release pointer or token errors.</td></tr>
+  <tr><td>Instances never launch</td>
+      <td>vCPU quota (step 2), or no capacity for that type in an AZ. Add types to <code>worker_instance_types</code>.</td></tr>
+  <tr><td>Client: <code>UNAVAILABLE</code> / connection timeout</td>
+      <td>Your current IP isn't in <code>api_allowed_cidrs</code>. Update it and run <code>infra up</code>.</td></tr>
+  <tr><td>Client: <code>UNAUTHENTICATED</code></td>
+      <td>The token is missing, or stale after a rotation. Re-read it from Secrets Manager.</td></tr>
+  <tr><td>ACM certificate stuck “Pending validation”</td>
+      <td>Option B: the validation CNAME is missing at the DNS provider. Option A: the zone isn't the domain's authoritative zone.</td></tr>
+  <tr><td>No alarm emails</td>
+      <td>The subscription wasn't confirmed (step 10). Check <em>SNS → Topics → Subscriptions</em>.</td></tr>
+  <tr><td><code>acceptance cost</code> returns 0</td>
+      <td><code>CostScope</code> isn't activated (step 8), or less than ~24 h has passed.</td></tr>
+</table>
+
+<p class="lead" style="margin-top:40px">References: <a href="aws-infrastructure.md">aws-infrastructure.md</a> (Q/R),
+<a href="releases.md">releases.md</a> (S), <a href="aws-deployment.md">aws-deployment.md</a> (T–W).</p>
+</main>
+</div>
+<script>
+(function () {
+  var KEY = "cmpe273-aws-setup-guide";
+  var saved = {};
+  try { saved = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) {}
+  var toc = document.getElementById("toc");
+  var steps = Array.prototype.slice.call(document.querySelectorAll("section.step"));
+  var parts = document.querySelectorAll("h2.part");
+  var links = {};
+  parts.forEach(function (part) {
+    var h = document.createElement("h2"); h.textContent = part.textContent; toc.appendChild(h);
+    var el = part.nextElementSibling;
+    while (el && !(el.tagName === "H2" && el.classList.contains("part"))) {
+      if (el.matches && el.matches("section.step")) {
+        var a = document.createElement("a"); a.href = "#" + el.id;
+        a.textContent = el.querySelector(".n").textContent + ". " +
+          el.querySelector("h3").childNodes[1].textContent.trim();
+        toc.appendChild(a); links[el.id] = a;
+      }
+      el = el.nextElementSibling;
+    }
+    if (!part.nextElementSibling || !part.nextElementSibling.matches("section.step")) {
+      var a2 = document.createElement("a"); a2.href = "#" + part.id; a2.textContent = "→ open";
+      toc.appendChild(a2);
+    }
+  });
+  function update() {
+    var done = steps.filter(function (s) { return saved[s.id]; }).length;
+    document.getElementById("progress").textContent = done + " of " + steps.length + " steps done";
+  }
+  steps.forEach(function (s) {
+    var label = document.createElement("label");
+    var box = document.createElement("input"); box.type = "checkbox"; box.checked = !!saved[s.id];
+    label.appendChild(box); label.appendChild(document.createTextNode(" done"));
+    s.querySelector("h3").appendChild(label);
+    function apply() { s.classList.toggle("done", box.checked); if (links[s.id]) links[s.id].classList.toggle("done", box.checked); }
+    box.addEventListener("change", function () {
+      saved[s.id] = box.checked; localStorage.setItem(KEY, JSON.stringify(saved)); apply(); update();
+    });
+    apply();
+  });
+  document.querySelectorAll("pre").forEach(function (pre) {
+    var b = document.createElement("button"); b.className = "copy"; b.textContent = "copy";
+    b.addEventListener("click", function () {
+      navigator.clipboard.writeText(pre.innerText.replace(/copy$/, "").trim());
+      b.textContent = "copied"; setTimeout(function () { b.textContent = "copy"; }, 1200);
+    });
+    pre.appendChild(b);
+  });
+  update();
+})();
+</script>
+</body>
+</html>

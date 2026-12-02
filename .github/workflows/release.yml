@@ -198,7 +198,8 @@ jobs:
   deploy-staging:
     needs: publish
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # ECS rollout (up to 25 min) plus a rolling worker-host refresh with drain.
+    timeout-minutes: 120
     environment: staging
     permissions:
       contents: read
@@ -220,19 +221,26 @@ jobs:
       - name: Promote to staging
         id: promote
         run: python tools/release.py promote --env staging --manifest release-manifest.json --actor "$GITHUB_ACTOR"
-      # Action T adds the ECS service rollout and its health wait here.
+      # Actions T/U: new task definition revisions with the promoted digests, a rolling
+      # ECS deployment (circuit breaker on), the load balancer's gRPC health check, then a
+      # rolling refresh of worker hosts that drains each one first.
+      - name: Deploy to staging
+        id: deploy
+        run: python tools/release.py deploy --env staging
       - name: Staging integration checks
         run: |
           python tools/release.py verify --env staging --manifest release-manifest.json
       # Only a release this job promoted is rolled back; a refused promotion changed nothing.
       - name: Roll back staging after a failed check
         if: failure() && steps.promote.outcome == 'success'
-        run: python tools/release.py rollback --env staging --actor "$GITHUB_ACTOR"
+        run: |
+          python tools/release.py rollback --env staging --actor "$GITHUB_ACTOR"
+          python tools/release.py deploy --env staging
 
   rollback:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 120
     environment: ${{ inputs.environment }}
     permissions:
       contents: read
@@ -254,4 +262,5 @@ jobs:
         run: |
           python tools/release.py rollback --env "${{ inputs.environment }}" \
             ${TARGET_VERSION:+--to "$TARGET_VERSION"} --actor "$GITHUB_ACTOR"
+          python tools/release.py deploy --env "${{ inputs.environment }}"
           python tools/release.py status --env "${{ inputs.environment }}"

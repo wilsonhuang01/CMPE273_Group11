@@ -9,6 +9,8 @@ resource "aws_budgets_budget" "environment" {
   limit_unit   = "USD"
   time_unit    = "MONTHLY"
 
+  depends_on = [aws_sns_topic_policy.alarms]
+
   cost_filter {
     name   = "TagKeyValue"
     values = [format("user:CostScope$%s", local.tags.CostScope)]
@@ -27,6 +29,7 @@ resource "aws_budgets_budget" "environment" {
       threshold                  = notification.value.threshold
       threshold_type             = "PERCENTAGE"
       subscriber_email_addresses = var.budget_alert_emails
+      subscriber_sns_topic_arns  = [aws_sns_topic.alarms.arn]
     }
   }
 }

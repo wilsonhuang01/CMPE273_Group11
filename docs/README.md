@@ -114,6 +114,10 @@ engine validation (`./project infra validate`).
 [Image releases](releases.md) covers action S: ECR repositories, GitHub OIDC roles,
 native multi-arch builds, the release manifest and scan gate, staging promotion and
 schema-safe rollback.
+[Running in AWS](aws-deployment.md) covers actions T–W: the ECS control plane and
+client endpoint, the EC2 worker fleet, CloudWatch monitoring and operations, and the
+fault/scaling acceptance runs. The [AWS setup guide](aws-setup-guide.html) lists every
+first-time step that needs an AWS account, a domain or GitHub settings.
 
 [Local website demo specification](website-demo.md) defines W01: the initial
 bundled example, browser journey, result evidence and capability limits. The

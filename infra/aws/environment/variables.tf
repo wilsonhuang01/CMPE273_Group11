@@ -76,7 +76,7 @@ variable "interface_endpoints" {
   description = "AWS interface endpoint service suffixes (for example ecr.api) placed in service subnets."
   default = [
     "ecr.api", "ecr.dkr", "logs", "monitoring", "secretsmanager", "kms", "sts",
-    "ssm", "ssmmessages", "ec2messages",
+    "ssm", "ssmmessages", "ec2messages", "autoscaling",
   ]
 }
 
@@ -276,5 +276,121 @@ variable "budget_alert_emails" {
   validation {
     condition     = length(var.budget_alert_emails) > 0
     error_message = "Set at least one budget_alert_emails entry in infra/aws/config/<env>.local.tfvars.json."
+  }
+}
+
+# --- Deployed release (action S/T) ------------------------------------------------
+
+variable "release_images" {
+  type = object({
+    app      = string
+    compiler = string
+  })
+  default     = { app = "", compiler = "" }
+  description = "Digest references from the release pointer. `./project infra` reads /<project>/<env>/release and passes them; empty until the first release, which keeps services and workers at zero."
+  validation {
+    condition = alltrue([
+      for reference in values(var.release_images) :
+      reference == "" || can(regex("^[a-z0-9.-]+(:[0-9]+)?/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$", reference))
+    ])
+    error_message = "release_images must be empty or repository@sha256 digest references."
+  }
+}
+
+# --- Client API (action T) -------------------------------------------------------
+
+variable "api_allowed_cidrs" {
+  type        = list(string)
+  default     = []
+  description = "IPv4 CIDRs that may reach the HTTPS/gRPC endpoint. Empty: no public endpoint. Set it in the git-ignored local tfvars."
+  validation {
+    condition     = alltrue([for cidr in var.api_allowed_cidrs : can(cidrhost(cidr, 0)) && cidr != "0.0.0.0/0"])
+    error_message = "api_allowed_cidrs must be IPv4 CIDRs; 0.0.0.0/0 is refused, list the client networks instead."
+  }
+}
+
+variable "api_domain_name" {
+  type        = string
+  default     = ""
+  description = "DNS name clients use for the endpoint (for example optimizer-staging.example.com)."
+}
+
+variable "api_hosted_zone_id" {
+  type        = string
+  default     = ""
+  description = "Route 53 public hosted zone for api_domain_name. With it, Terraform issues and validates the certificate and creates the alias record."
+}
+
+variable "api_certificate_arn" {
+  type        = string
+  default     = ""
+  description = "Existing ACM certificate for api_domain_name, when DNS is not in Route 53. The DNS record is then created by hand."
+}
+
+# --- Control plane sizing (action T) ----------------------------------------------
+
+variable "task_size" {
+  type = object({
+    coordinator = object({ cpu = number, memory = number })
+    scheduler   = object({ cpu = number, memory = number })
+    agent       = object({ cpu = number, memory = number })
+  })
+  default = {
+    coordinator = { cpu = 512, memory = 1024 }
+    scheduler   = { cpu = 256, memory = 512 }
+    agent       = { cpu = 256, memory = 512 }
+  }
+  description = "Fargate CPU units and MiB per task."
+}
+
+# --- Worker hosts (action U) -------------------------------------------------------
+
+variable "worker_ami_parameter" {
+  type        = string
+  default     = ""
+  description = "SSM parameter naming the worker AMI. Empty: the Amazon Linux 2023 image for worker_architecture."
+}
+
+variable "worker_volume_gb" {
+  type    = number
+  default = 40
+  validation {
+    condition     = var.worker_volume_gb >= 30 && var.worker_volume_gb <= 500
+    error_message = "worker_volume_gb must be 30-500 (toolchain images need about 10 GB)."
+  }
+}
+
+variable "worker_drain_seconds" {
+  type        = number
+  default     = 900
+  description = "How long scale-in waits for a worker to finish its active lease before termination continues."
+  validation {
+    condition     = var.worker_drain_seconds >= 60 && var.worker_drain_seconds <= 3600
+    error_message = "worker_drain_seconds must be 60-3600."
+  }
+}
+
+# --- Monitoring (action V) ---------------------------------------------------------
+
+variable "alarm_emails" {
+  type        = list(string)
+  default     = []
+  description = "Alarm recipients. Set them in the git-ignored local tfvars; each must confirm the SNS subscription email."
+}
+
+variable "alarm_thresholds" {
+  type = object({
+    oldest_task_seconds      = number
+    worker_heartbeat_seconds = number
+    errors_per_5_minutes     = number
+    model_calls_per_hour     = number
+    model_tokens_per_hour    = number
+  })
+  default = {
+    oldest_task_seconds      = 1800
+    worker_heartbeat_seconds = 60
+    errors_per_5_minutes     = 5
+    model_calls_per_hour     = 500
+    model_tokens_per_hour    = 2000000
   }
 }

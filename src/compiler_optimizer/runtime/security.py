@@ -43,12 +43,14 @@ def validate_token(token):
 class BearerAuth(grpc.ServerInterceptor):
     """One operator token defines one trusted deployment, not per-user tenancy."""
 
-    def __init__(self, token):
+    def __init__(self, token, public_methods=frozenset()):
         self.expected = ("Bearer " + token).encode("ascii") if token else None
+        # Only exact method names, such as the standard health check, skip authentication.
+        self.public_methods = frozenset(public_methods)
 
     def intercept_service(self, continuation, details):
         handler = continuation(details)
-        if handler is None or self.expected is None:
+        if handler is None or self.expected is None or details.method in self.public_methods:
             return handler
         values = [value for key, value in details.invocation_metadata if key == "authorization"]
         authorized = (
