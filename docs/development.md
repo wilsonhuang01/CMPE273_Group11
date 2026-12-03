@@ -90,16 +90,19 @@ CMake builds trusted repository examples; it is not the submission build interfa
 
 `.github/workflows/ci.yml` checks Python/C formatting, lint, the CMake build,
 generated contract consistency, contract validation tests, example correctness,
-Python distribution builds, and wheel imports on pushes and
-pull requests. The Python checks use read-only repository permissions and need no
-application secrets or external infrastructure; runtime tests bind loopback ports.
-A separate Compose CI job builds the images, starts RabbitMQ/Redis and the runtime
-services, checks readiness and persistent artifacts, then removes its test stack.
-It builds x86-64, RISC-V and offline CUDA toolchains, then runs opt-in Docker
-correctness, measurement, agent, recovery and failure-injection tests. Native
-measurement integration selects the Docker engine architecture; local ARM64
-validation uses the `native-arm` profile. The [evaluation guide](evaluation.md)
-lists the full integration-test command and the recorded local results.
+Python distribution builds, and wheel imports. Branch pushes and pull requests
+run CI directly. Release tags run it through the release workflow. Browser tests,
+Python tests, and build and lint checks run as independent jobs. Python tests use
+read-only repository permissions and runtime tests bind loopback ports.
+
+The Compose job checks stack readiness, monitoring, and artifact persistence.
+Docker integration runs in parallel on separate runners for sandbox, optimizer,
+runtime, evaluation, RISC-V, and offline CUDA tests. Each job builds the toolchain
+and starts the services its tests need. Tests within each job run serially to
+avoid competing for CPU during measurements. Native measurement integration
+selects the Docker engine architecture. Local ARM64 validation uses the
+`native-arm` profile. The [evaluation guide](evaluation.md) lists the full
+integration-test command and recorded local results.
 
 ## Reproduce a clean source release (action O)
 

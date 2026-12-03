@@ -2,6 +2,9 @@ name: CI
 
 on:
   push:
+    branches: ["**"]
+    # Release tags run this workflow through the release gate.
+    tags-ignore: ["v*.*.*"]
   pull_request:
   # The release workflow runs every gate before publishing (action S).
   workflow_call:
@@ -29,8 +32,11 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
-          cache-dependency-path: pyproject.toml
-      - name: Install compiler toolchain
+          cache-dependency-path: &pip-cache-inputs |
+            pyproject.toml
+            constraints.txt
+      - &install-toolchain
+        name: Install compiler toolchain
         run: |
           sudo apt-get update
           sudo apt-get install --yes clang-18 libomp-18-dev libbenchmark-dev
@@ -38,21 +44,61 @@ jobs:
         run: python -m pip install -c constraints.txt -e '.[dev,postgres,web]'
       - name: Test browser API and contracts
         run: python -m pytest tests/test_web.py tests/test_web_evidence.py tests/test_web_packages.py tests/test_website_contract.py tests/test_strictness.py -q
+      - name: Test native timing and bundled example programs
+        run: python -m pytest tests/test_supervisor.py tests/test_web_example_programs.py -q
+      - name: Test contracts, storage, and service runtime
+        run: &core-suite >-
+          python -m pytest -m "not docker"
+          tests/test_contracts.py tests/test_storage.py tests/test_cloud_storage.py
+          tests/test_postgres_storage.py tests/test_runtime.py tests/test_dispatch.py
+          tests/test_transfer.py tests/test_fleet.py tests/test_baseline.py
+          tests/test_sandbox.py tests/test_domains.py tests/test_measurement_tools.py
+          tests/test_verification.py tests/test_benchmark.py tests/test_pipeline.py
+          tests/test_agents.py tests/test_selection.py tests/test_recovery.py
+          tests/test_execution_entrypoints.py tests/test_concurrency.py tests/test_agent_rpc.py
+          tests/test_model_adapter.py tests/test_transformations.py tests/test_llvm_ir.py
+          tests/test_debate.py tests/test_observability.py tests/test_action_o.py
+          tests/test_action_p.py tests/test_targets.py tests/test_cuda_compile.py
+          tests/test_action_n.py tests/test_evaluation.py tests/test_infra.py
+          tests/test_release.py tests/test_secret_rotation.py tests/test_cloud_deployment.py
+
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
       - name: Test browser submissions, polling, results and downloads
         run: node --test tests/web-submission.test.mjs tests/web-polling.test.mjs tests/web-results.test.mjs tests/web-packages.test.mjs tests/web-strictness.test.mjs
-      - name: Test native timing and bundled example programs
-        run: python -m pytest tests/test_supervisor.py tests/test_web_example_programs.py -q
+
+  build-and-lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.13"]
+    env:
+      CC: clang-18
+      CXX: clang++-18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: *pip-cache-inputs
+      - *install-toolchain
+      - name: Install Python package and development tools
+        run: python -m pip install -c constraints.txt -e '.[dev,postgres,web]'
       - name: Check Python formatting and lint
         run: |
           ruff check .
           ruff format --check .
       - name: Check generated message contracts
         run: python tools/generate_contracts.py --check
-      - name: Test contracts, storage, and service runtime
-        run: python -m pytest tests/test_contracts.py tests/test_storage.py tests/test_cloud_storage.py tests/test_postgres_storage.py tests/test_runtime.py tests/test_dispatch.py tests/test_transfer.py tests/test_fleet.py tests/test_baseline.py tests/test_sandbox.py tests/test_domains.py tests/test_measurement_tools.py tests/test_verification.py tests/test_benchmark.py tests/test_pipeline.py tests/test_agents.py tests/test_selection.py tests/test_recovery.py tests/test_execution_entrypoints.py tests/test_concurrency.py tests/test_agent_rpc.py tests/test_model_adapter.py tests/test_transformations.py tests/test_llvm_ir.py tests/test_debate.py tests/test_observability.py tests/test_action_o.py tests/test_action_p.py -m "not docker" tests/test_targets.py tests/test_cuda_compile.py tests/test_action_n.py tests/test_evaluation.py tests/test_infra.py tests/test_release.py tests/test_secret_rotation.py tests/test_cloud_deployment.py
       - name: Check C formatting
         run: clang-format --dry-run --Werror examples/sum-array/main.c examples/sum-array-optimized/main.c examples/sum-array-buffered/main.c docker/measure.c docker/perf.h examples/parallel-sum/main.cpp examples/benchmarks/sum_benchmark.cpp
       - name: Configure and build trusted example
@@ -132,15 +178,12 @@ jobs:
         with:
           python-version: "3.11"
           cache: pip
-          cache-dependency-path: pyproject.toml
-      - name: Install compiler toolchain
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes clang-18 libomp-18-dev libbenchmark-dev
+          cache-dependency-path: *pip-cache-inputs
+      - *install-toolchain
       - name: Install Python package with the PostgreSQL driver
         run: python -m pip install -c constraints.txt -e '.[dev,postgres]'
       - name: Run the storage-backed suite on PostgreSQL
-        run: python -m pytest tests/test_contracts.py tests/test_storage.py tests/test_cloud_storage.py tests/test_postgres_storage.py tests/test_runtime.py tests/test_dispatch.py tests/test_transfer.py tests/test_fleet.py tests/test_baseline.py tests/test_sandbox.py tests/test_domains.py tests/test_measurement_tools.py tests/test_verification.py tests/test_benchmark.py tests/test_pipeline.py tests/test_agents.py tests/test_selection.py tests/test_recovery.py tests/test_execution_entrypoints.py tests/test_concurrency.py tests/test_agent_rpc.py tests/test_model_adapter.py tests/test_transformations.py tests/test_llvm_ir.py tests/test_debate.py tests/test_observability.py tests/test_action_o.py tests/test_action_p.py -m "not docker" tests/test_targets.py tests/test_cuda_compile.py tests/test_action_n.py tests/test_evaluation.py tests/test_infra.py tests/test_release.py tests/test_secret_rotation.py tests/test_cloud_deployment.py
+        run: *core-suite
 
   managed-engines:
     # RabbitMQ 3.13 and Valkey 8.0 (the Amazon MQ and ElastiCache engine versions)
@@ -155,7 +198,7 @@ jobs:
         with:
           python-version: "3.11"
           cache: pip
-          cache-dependency-path: pyproject.toml
+          cache-dependency-path: *pip-cache-inputs
       - name: Install Python package
         run: python -m pip install -c constraints.txt -e '.[dev]'
       - name: Validate broker and cache behavior on the managed engine versions
@@ -163,8 +206,7 @@ jobs:
 
   compose:
     runs-on: ubuntu-24.04
-    # Includes three compiler builds, the integration suite, and domain/tool checks.
-    timeout-minutes: 60
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -181,50 +223,6 @@ jobs:
           docker compose exec -T prometheus promtool check config /etc/prometheus/prometheus.yml
           docker compose exec -T prometheus promtool test rules /etc/prometheus/alerts.test.yml
           python tools/check_observability.py
-      - name: Build Linux x86-64 Clang 18 toolchain
-        run: |
-          docker compose --profile toolchain build compiler
-          docker compose --profile riscv build compiler-riscv
-          docker compose --profile cuda-compile build compiler-cuda
-      - name: Install baseline integration test dependencies
-        run: python -m pip install -c constraints.txt -e . pytest
-      - name: Test real containerized C/C++ baseline execution
-        env:
-          BASELINE_DOCKER_TESTS: "1"
-          PIPELINE_INTEGRATION_TESTS: "1"
-          RECOVERY_INTEGRATION_TESTS: "1"
-          RISCV_DOCKER_TESTS: "1"
-          CUDA_COMPILE_TESTS: "1"
-          EVALUATION_DOCKER_TESTS: "1"
-          CONCURRENCY_INTEGRATION_TESTS: "1"
-          AGENT_INTEGRATION_TESTS: "1"
-          DEBATE_INTEGRATION_TESTS: "1"
-          TRANSFORMATION_INTEGRATION_TESTS: "1"
-          LLVM_INTEGRATION_TESTS: "1"
-        run: python -m pytest -x -v --tb=short --durations=20 --basetemp="${RUNNER_TEMP}/compiler-optimizer-tests" tests/test_baseline_docker.py tests/test_watchdog_docker.py tests/test_verification_docker.py tests/test_benchmark_docker.py tests/test_pipeline_docker.py tests/test_dispatch_docker.py tests/test_transfer_docker.py tests/test_fleet_docker.py tests/test_agents_docker.py tests/test_selection_docker.py tests/test_recovery_docker.py tests/test_concurrency_docker.py tests/test_agent_rpc_docker.py tests/test_debate_docker.py tests/test_transformations_docker.py tests/test_llvm_ir_docker.py tests/test_failure_injection_docker.py tests/test_riscv_docker.py tests/test_cuda_compile_docker.py tests/test_evaluation_docker.py tests/test_action_p.py -m docker
-      - name: Test Action L correctness domains and coverage-guided fuzzing
-        env:
-          BASELINE_DOCKER_TESTS: "1"
-          COMPILER_IMAGE: cmpe273-clang:18
-          COMPILER_TARGET: linux-x86_64
-        run: python -m pytest --basetemp="${RUNNER_TEMP}/action-l-tests" tests/test_correctness_domains_docker.py -v
-      - name: Test bounded parallel measurements and benchmark tools
-        env:
-          BASELINE_DOCKER_TESTS: "1"
-          COMPILER_IMAGE: cmpe273-clang:18
-          COMPILER_TARGET: linux-x86_64
-        run: python -m pytest --basetemp="${RUNNER_TEMP}/action-m-tests" tests/test_measurement_tools_docker.py -v
-      - name: Preserve malformed sandbox protocol evidence
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: sandbox-protocol-diagnostics
-          path: |
-            ${{ runner.temp }}/compiler-optimizer-tests/**/protocol-error.json
-            ${{ runner.temp }}/action-l-tests/**/protocol-error.json
-            ${{ runner.temp }}/action-m-tests/**/protocol-error.json
-          if-no-files-found: ignore
-          retention-days: 7
       - name: Write persistent artifact
         run: |
           docker compose exec -T coordinator python -c 'from compiler_optimizer.storage import Repository; Repository("/var/lib/compiler-optimizer").artifacts.put(b"compose-persistence-check")'
@@ -238,4 +236,100 @@ jobs:
         run: docker compose logs --no-color --tail 100
       - name: Stop CI stack
         if: always()
+        run: docker compose down --volumes
+
+  docker-integration:
+    name: Docker integration (${{ matrix.suite }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: sandbox
+            compiler: compiler
+            tests: >-
+              tests/test_baseline_docker.py tests/test_watchdog_docker.py
+              tests/test_verification_docker.py tests/test_benchmark_docker.py
+              tests/test_correctness_domains_docker.py tests/test_measurement_tools_docker.py
+          - suite: optimizer
+            compiler: compiler
+            services: rabbitmq redis
+            tests: >-
+              tests/test_pipeline_docker.py tests/test_agents_docker.py
+              tests/test_selection_docker.py tests/test_concurrency_docker.py
+              tests/test_debate_docker.py tests/test_transformations_docker.py tests/test_llvm_ir_docker.py
+          - suite: runtime
+            compiler: compiler
+            services: >-
+              rabbitmq redis agent-performance agent-memory agent-correctness
+              agent-architecture agent-critic agent-benchmark
+            tests: >-
+              tests/test_dispatch_docker.py tests/test_transfer_docker.py tests/test_fleet_docker.py
+              tests/test_recovery_docker.py tests/test_agent_rpc_docker.py tests/test_failure_injection_docker.py
+          - suite: evaluation
+            compiler: compiler
+            tests: tests/test_evaluation_docker.py tests/test_action_p.py
+          - suite: riscv
+            compiler: compiler-riscv
+            services: rabbitmq redis
+            tests: tests/test_riscv_docker.py
+          - suite: cuda
+            compiler: compiler-cuda
+            tests: tests/test_cuda_compile_docker.py
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: *pip-cache-inputs
+      - name: Build the compiler toolchain
+        env:
+          COMPILER_SERVICE: ${{ matrix.compiler }}
+        run: docker compose build "$COMPILER_SERVICE"
+      - name: Start required services
+        if: matrix.services != ''
+        env:
+          COMPOSE_SERVICES: ${{ matrix.services }}
+        run: |
+          read -r -a services <<< "$COMPOSE_SERVICES"
+          docker compose up --detach --build --wait --wait-timeout 240 "${services[@]}"
+      - name: Install integration test dependencies
+        run: python -m pip install -c constraints.txt -e . pytest
+      - name: Run Docker integration suite
+        env:
+          SUITE: ${{ matrix.suite }}
+          TEST_FILES: ${{ matrix.tests }}
+          BASELINE_DOCKER_TESTS: "1"
+          PIPELINE_INTEGRATION_TESTS: "1"
+          RECOVERY_INTEGRATION_TESTS: "1"
+          RISCV_DOCKER_TESTS: "1"
+          CUDA_COMPILE_TESTS: "1"
+          EVALUATION_DOCKER_TESTS: "1"
+          CONCURRENCY_INTEGRATION_TESTS: "1"
+          AGENT_INTEGRATION_TESTS: "1"
+          DEBATE_INTEGRATION_TESTS: "1"
+          TRANSFORMATION_INTEGRATION_TESTS: "1"
+          LLVM_INTEGRATION_TESTS: "1"
+        run: |
+          if [[ "$SUITE" == sandbox ]]; then
+            export COMPILER_IMAGE=cmpe273-clang:18 COMPILER_TARGET=linux-x86_64
+          fi
+          read -r -a tests <<< "$TEST_FILES"
+          python -m pytest -x -v --tb=short --durations=20 -m docker \
+            --basetemp="$RUNNER_TEMP/compiler-optimizer-tests" "${tests[@]}"
+      - name: Preserve malformed sandbox protocol evidence
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sandbox-protocol-diagnostics-${{ matrix.suite }}
+          path: ${{ runner.temp }}/compiler-optimizer-tests/**/protocol-error.json
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Show service logs on failure
+        if: failure() && matrix.services != ''
+        run: docker compose logs --no-color --tail 100
+      - name: Stop integration services
+        if: always() && matrix.services != ''
         run: docker compose down --volumes
