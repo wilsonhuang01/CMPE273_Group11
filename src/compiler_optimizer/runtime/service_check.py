@@ -24,6 +24,7 @@ calls ``lambda_handler``.
 
 import json
 import os
+import re
 import ssl
 import sys
 import time
@@ -404,6 +405,77 @@ def check_artifacts(settings, report, run_id):
     report.run("artifacts.round_trip", round_trip)
 
 
+# --- Restore consistency (action V) ---------------------------------------------------
+
+
+def check_consistency(settings, report, *, limit=None):
+    """A restored database and the live bucket form a consistent set when every artifact
+    the database references exists in S3 with its recorded size. Artifacts are
+    content-addressed and never overwritten or expired while live, so this holds for any
+    point-in-time restore inside the retention window, unless something deleted objects."""
+    from compiler_optimizer.runtime.connections import repository_database
+    from compiler_optimizer.shared.v1 import contracts_pb2 as pb
+    from compiler_optimizer.storage.postgres import SCHEMA_VERSION
+    from compiler_optimizer.storage.s3_artifacts import S3ArtifactStore, s3_client
+
+    database = repository_database(settings)
+    client = s3_client(region=settings.aws_region, endpoint_url=settings.s3_endpoint_url)
+    store = S3ArtifactStore(client, settings.artifact_bucket, prefix=settings.artifact_prefix)
+    rows = []
+
+    def schema():
+        with database.transaction(write=False) as db:
+            version = db.execute("SELECT MAX(version) FROM schema_version").fetchone()[0]
+            tasks = db.execute("SELECT COUNT(*) FROM tasks").fetchone()[0]
+            decided = db.execute("SELECT COUNT(DISTINCT task_id) FROM decisions").fetchone()[0]
+            rows.extend(
+                db.execute(
+                    "SELECT key, sha256, size_bytes FROM artifacts ORDER BY rowid"
+                ).fetchall()
+            )
+        expect(version <= SCHEMA_VERSION, f"restored schema {version} is newer than this build")
+        report.versions["restored_schema"] = version
+        return f"schema {version}, {tasks} tasks, {decided} with decisions, {len(rows)} artifacts"
+
+    def artifacts():
+        missing, checked = [], 0
+        for key, sha256, size in rows[:limit] if limit else rows:
+            ref = pb.ArtifactRef(key=key, sha256=sha256, size_bytes=int(size))
+            try:
+                head = client.head_object(Bucket=store.bucket, Key=store._object_key(ref))  # noqa: SLF001
+                if int(head["ContentLength"]) != ref.size_bytes:
+                    missing.append(key)
+            except Exception:  # noqa: BLE001 - absent or unreadable is inconsistent
+                missing.append(key)
+            checked += 1
+        expect(not missing, f"{len(missing)} referenced artifacts missing, e.g. {missing[:3]}")
+        return f"{checked} referenced artifacts present with recorded sizes"
+
+    try:
+        report.run("restore.schema", schema)
+        if report.checks[-1]["ok"]:
+            report.run("restore.artifacts", artifacts)
+    finally:
+        database.close()
+
+
+def restored_settings(environ, database_host, database_secret_id):
+    """Coordinator settings pointed at a restored instance (same TLS and database name)."""
+    from urllib.parse import urlsplit, urlunsplit
+
+    from compiler_optimizer.runtime.config import Settings
+
+    if not re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,253}", database_host or ""):
+        raise ValueError("invalid restored database host")
+    env = dict(environ)
+    url = urlsplit(env["DATABASE_URL"])
+    user = url.netloc.rsplit("@", 1)[0]
+    port = url.port or 5432
+    env["DATABASE_URL"] = urlunsplit(url._replace(netloc=f"{user}@{database_host}:{port}"))
+    env["DATABASE_SECRET_ID"] = database_secret_id
+    return Settings.from_env("coordinator", env)
+
+
 # --- Entry points -------------------------------------------------------------------
 
 
@@ -443,7 +515,16 @@ def lambda_handler(event, _context):
     """In-VPC entry point. Settings come from the function's environment."""
     from compiler_optimizer.runtime.config import Settings
 
-    services = (event or {}).get("services") or SERVICES
+    event = event or {}
+    if event.get("mode") == "consistency":
+        # `./project ops restore-check`: verify a restored database against the bucket.
+        report = Report()
+        settings = restored_settings(
+            os.environ, event.get("database_host"), event.get("database_secret_id", "")
+        )
+        check_consistency(settings, report, limit=event.get("limit"))
+        return report.as_dict()
+    services = event.get("services") or SERVICES
     return run_checks(Settings.from_env("coordinator", os.environ), tuple(services))
 
 

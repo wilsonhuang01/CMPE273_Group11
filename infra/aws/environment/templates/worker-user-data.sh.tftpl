@@ -1,0 +1,253 @@
+#!/bin/bash
+# Worker host bootstrap (action U). Rendered by Terraform; runs once as root at first boot.
+# Any failure abandons the launch lifecycle action, so Auto Scaling replaces the host
+# instead of putting a half-configured worker into service.
+set -euo pipefail
+exec > >(tee -a /var/log/compiler-worker-bootstrap.log) 2>&1
+
+REGION="${region}"
+ASG="${asg_name}"
+LAUNCH_HOOK="${launch_hook}"
+export AWS_REGION="$REGION" AWS_DEFAULT_REGION="$REGION"
+
+imds() {
+  local token
+  token=$(curl -sS -X PUT http://169.254.169.254/latest/api/token -H "X-aws-ec2-metadata-token-ttl-seconds: 300")
+  curl -sS -f -H "X-aws-ec2-metadata-token: $token" "http://169.254.169.254/latest/$1"
+}
+INSTANCE_ID=$(imds meta-data/instance-id)
+
+finish_launch() {
+  aws autoscaling complete-lifecycle-action --auto-scaling-group-name "$ASG" \
+    --lifecycle-hook-name "$LAUNCH_HOOK" --instance-id "$INSTANCE_ID" \
+    --lifecycle-action-result "$1" || true
+}
+trap 'echo "bootstrap failed at line $LINENO"; finish_launch ABANDON' ERR
+
+# --- Packages and Docker hardening ------------------------------------------------------
+dnf install -y docker python3.11 jq amazon-cloudwatch-agent
+mkdir -p /etc/docker
+cat > /etc/docker/daemon.json <<'JSON'
+{
+  "icc": false,
+  "userland-proxy": false,
+  "no-new-privileges": true,
+  "live-restore": true,
+  "log-driver": "local",
+  "log-opts": {"max-size": "10m", "max-file": "3"}
+}
+JSON
+systemctl enable --now docker
+
+# The worker is trusted host code; membership in the docker group is root-equivalent.
+# Submitted programs never run as this user: they run inside sandbox containers.
+id compiler-worker >/dev/null 2>&1 || useradd --system --create-home \
+  --home-dir /var/lib/compiler-worker --shell /sbin/nologin --groups docker compiler-worker
+install -d -o compiler-worker -g compiler-worker -m 0700 \
+  /var/lib/compiler-worker/work /var/lib/compiler-worker/state /var/lib/compiler-worker/tmp
+install -d -o compiler-worker -g compiler-worker -m 0750 /var/log/compiler-worker
+install -d -o root -g compiler-worker -m 0750 /etc/compiler-worker
+
+# --- Release images, pinned by digest ---------------------------------------------------
+RELEASE=$(aws ssm get-parameter --name "/${project}/${environment}/release" --query Parameter.Value --output text)
+APP_IMAGE=$(jq -er .images.app <<<"$RELEASE")
+COMPILER_IMAGE=$(jq -er .images.compiler <<<"$RELEASE")
+RELEASE_VERSION=$(jq -er .version <<<"$RELEASE")
+REGISTRY=$${APP_IMAGE%%/*}
+aws ecr get-login-password | docker login --username AWS --password-stdin "$REGISTRY"
+docker pull "$APP_IMAGE"
+docker pull "$COMPILER_IMAGE"
+# The evaluation runner (action W) looks the toolchain up by its local name.
+docker tag "$COMPILER_IMAGE" "${compiler_tag}"
+docker logout "$REGISTRY"
+
+# The worker code is the release's own wheels, installed natively so sandbox bind mounts
+# use real host paths.
+rm -rf /opt/compiler-worker /opt/compiler-worker-wheels
+CONTAINER=$(docker create "$APP_IMAGE")
+docker cp "$CONTAINER:/opt/wheels" /opt/compiler-worker-wheels
+docker rm "$CONTAINER"
+python3.11 -m venv /opt/compiler-worker
+/opt/compiler-worker/bin/pip install --no-index --no-cache-dir /opt/compiler-worker-wheels/*.whl
+
+# --- Configuration ------------------------------------------------------------------------
+aws ssm get-parameter --name "/${project}/${environment}/internal-ca" --query Parameter.Value --output text \
+  > /etc/compiler-worker/internal-ca.pem
+grep -q "BEGIN CERTIFICATE" /etc/compiler-worker/internal-ca.pem
+API_TOKEN=$(aws secretsmanager get-secret-value --secret-id "${api_token_secret}" --query SecretString --output text)
+
+CPU_MODEL=$(lscpu | sed -n 's/^Model name:[[:space:]]*//p' | head -1)
+jq -n \
+  --arg pool general \
+  --arg instance_id "$INSTANCE_ID" \
+  --arg instance_type "$(imds meta-data/instance-type)" \
+  --arg availability_zone "$(imds meta-data/placement/availability-zone)" \
+  --arg ami_id "$(imds meta-data/ami-id)" \
+  --arg architecture "$(uname -m)" \
+  --arg cpu_model "$${CPU_MODEL:-unknown}" \
+  --arg release "$RELEASE_VERSION" \
+  --arg compiler_image "$COMPILER_IMAGE" \
+  '{pool: $pool, instance_id: $instance_id, instance_type: $instance_type,
+    availability_zone: $availability_zone, ami_id: $ami_id, architecture: $architecture,
+    cpu_model: $cpu_model, release: $release, compiler_image: $compiler_image}' \
+  > /etc/compiler-worker/host.json
+
+umask 027
+cat > /etc/compiler-worker/env <<ENV
+AWS_REGION=$REGION
+COORDINATOR_ENDPOINT=${coordinator}
+COORDINATOR_TLS=true
+COORDINATOR_CA=/etc/compiler-worker/internal-ca.pem
+OPTIMIZER_API_TOKEN=$API_TOKEN
+RABBITMQ_HOST=${rabbitmq_host}
+RABBITMQ_TLS=true
+RABBITMQ_USER=${rabbitmq_user}
+RABBITMQ_SECRET_ID=${rabbitmq_secret_id}
+REDIS_HOST=${redis_host}
+REDIS_TLS=true
+REDIS_SECRET_ID=${redis_secret_id}
+HEALTH_HOST=0.0.0.0
+HEALTH_PORT=8080
+SERVICE_ENABLED=true
+STATE_DIRECTORY=/var/lib/compiler-worker/state
+WORKER_DIRECTORY=/var/lib/compiler-worker/work
+WORKER_TARGET=${target}
+WORKER_COMPILER_IMAGE=$COMPILER_IMAGE
+WORKER_HOST_CONTEXT=/etc/compiler-worker/host.json
+TMPDIR=/var/lib/compiler-worker/tmp
+CLOUDWATCH_METRICS=emf
+METRICS_ENVIRONMENT=${environment}
+METRICS_NAMESPACE=${metrics_namespace}
+METRICS_SERVICE=worker
+ENV
+unset API_TOKEN
+chown root:compiler-worker /etc/compiler-worker/env /etc/compiler-worker/host.json /etc/compiler-worker/internal-ca.pem
+chmod 0640 /etc/compiler-worker/env
+chmod 0644 /etc/compiler-worker/host.json /etc/compiler-worker/internal-ca.pem
+
+# --- Services --------------------------------------------------------------------------------
+cat > /etc/systemd/system/compiler-worker.service <<'UNIT'
+[Unit]
+Description=Compiler optimizer sandbox worker
+After=docker.service network-online.target
+Requires=docker.service
+
+[Service]
+User=compiler-worker
+Group=compiler-worker
+SupplementaryGroups=docker
+EnvironmentFile=/etc/compiler-worker/env
+ExecStart=/opt/compiler-worker/bin/python -m compiler_optimizer.runtime --role worker
+# A drained worker exits 0 and stays stopped; a crash restarts it.
+Restart=on-failure
+RestartSec=5
+KillSignal=SIGTERM
+TimeoutStopSec=30
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/compiler-worker /var/log/compiler-worker
+StandardOutput=append:/var/log/compiler-worker/worker.log
+StandardError=append:/var/log/compiler-worker/worker.log
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+cat > /usr/local/sbin/compiler-worker-lifecycle <<'SCRIPT'
+#!/bin/bash
+# Trusted host agent: drains the worker before Auto Scaling terminates this host, and
+# reports the host unhealthy when the worker stays unready.
+set -uo pipefail
+source /etc/compiler-worker/lifecycle.conf
+imds() {
+  local token
+  token=$(curl -sS -X PUT http://169.254.169.254/latest/api/token -H "X-aws-ec2-metadata-token-ttl-seconds: 300")
+  curl -sS -f -H "X-aws-ec2-metadata-token: $token" "http://169.254.169.254/latest/$1"
+}
+INSTANCE_ID=$(imds meta-data/instance-id)
+unready=0
+while true; do
+  if [ "$(imds meta-data/autoscaling/target-lifecycle-state 2>/dev/null)" = "Terminated" ]; then
+    echo "drain requested by Auto Scaling"
+    touch /var/lib/compiler-worker/work/drain
+    deadline=$((SECONDS + DRAIN_SECONDS)); beat=$SECONDS
+    while systemctl is-active --quiet compiler-worker && [ $SECONDS -lt $deadline ]; do
+      if [ $((SECONDS - beat)) -ge 60 ]; then
+        aws autoscaling record-lifecycle-action-heartbeat --auto-scaling-group-name "$ASG" \
+          --lifecycle-hook-name "$DRAIN_HOOK" --instance-id "$INSTANCE_ID" || true
+        beat=$SECONDS
+      fi
+      sleep 5
+    done
+    systemctl stop compiler-worker
+    aws autoscaling complete-lifecycle-action --auto-scaling-group-name "$ASG" \
+      --lifecycle-hook-name "$DRAIN_HOOK" --instance-id "$INSTANCE_ID" \
+      --lifecycle-action-result CONTINUE || true
+    exit 0
+  fi
+  if curl -sf http://127.0.0.1:8080/readyz >/dev/null; then unready=0; else unready=$((unready + 1)); fi
+  # Five minutes unready after start-up: let Auto Scaling replace this host.
+  if [ $unready -ge 60 ]; then
+    aws autoscaling set-instance-health --instance-id "$INSTANCE_ID" --health-status Unhealthy || true
+    unready=0
+  fi
+  sleep 5
+done
+SCRIPT
+chmod 0755 /usr/local/sbin/compiler-worker-lifecycle
+cat > /etc/compiler-worker/lifecycle.conf <<CONF
+export AWS_REGION=$REGION AWS_DEFAULT_REGION=$REGION
+ASG=$ASG
+DRAIN_HOOK=${drain_hook}
+DRAIN_SECONDS=${drain_seconds}
+CONF
+
+cat > /etc/systemd/system/compiler-worker-lifecycle.service <<'UNIT'
+[Unit]
+Description=Compiler worker drain and health agent
+After=compiler-worker.service
+
+[Service]
+ExecStart=/usr/local/sbin/compiler-worker-lifecycle
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+# --- Logs --------------------------------------------------------------------------------------
+cat > /opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json <<'JSON'
+{
+  "logs": {
+    "logs_collected": {
+      "files": {
+        "collect_list": [
+          {"file_path": "/var/log/compiler-worker/worker.log", "log_group_name": "${log_group}", "log_stream_name": "{instance_id}/worker"},
+          {"file_path": "/var/log/compiler-worker-bootstrap.log", "log_group_name": "${log_group}", "log_stream_name": "{instance_id}/bootstrap"}
+        ]
+      }
+    }
+  }
+}
+JSON
+/opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl -a fetch-config -m ec2 -s \
+  -c file:/opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json
+
+systemctl daemon-reload
+systemctl enable --now compiler-worker compiler-worker-lifecycle
+
+# --- Ready: registered with the coordinator and every probe passing ---------------------------
+for _ in $(seq 1 120); do
+  if curl -sf http://127.0.0.1:8080/readyz >/dev/null; then
+    trap - ERR
+    finish_launch CONTINUE
+    echo "worker ready: $INSTANCE_ID $RELEASE_VERSION"
+    exit 0
+  fi
+  sleep 5
+done
+echo "worker did not become ready within 10 minutes"
+finish_launch ABANDON
+exit 1

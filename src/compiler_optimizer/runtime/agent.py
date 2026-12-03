@@ -104,13 +104,11 @@ def run_agent(settings):
         interval=settings.probe_interval_seconds,
         capabilities=["agent_rpc_v1"],
     )
+    from compiler_optimizer.monitoring.cloudwatch import start_publisher
     from compiler_optimizer.monitoring.metrics import Metrics
 
-    health = health_server(
-        (settings.health_host, settings.health_port),
-        state,
-        metrics=Metrics(agent_store=service.store, readiness=state),
-    )
+    metrics = Metrics(agent_store=service.store, readiness=state)
+    health = health_server((settings.health_host, settings.health_port), state, metrics=metrics)
     threads = [
         threading.Thread(target=health.serve_forever, daemon=True),
         threading.Thread(target=state.run, args=(stop,), daemon=True),
@@ -119,6 +117,7 @@ def run_agent(settings):
         server.start()
         for thread in threads:
             thread.start()
+        start_publisher(settings, metrics, stop)
         stop.wait()
     finally:
         stop.set()

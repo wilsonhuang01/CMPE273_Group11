@@ -19,13 +19,26 @@ from compiler_optimizer.runtime.dependencies import declare_topology
 from compiler_optimizer.runtime.fleet_client import fleet_connection, result_frames
 from compiler_optimizer.runtime.proposal_queue import RabbitProposalQueue
 from compiler_optimizer.scheduler.fleet import worker_queue
-from compiler_optimizer.shared.fleet import canonical, describe_runner, encode_invocation
+from compiler_optimizer.shared.fleet import (
+    HOST_FIELDS,
+    canonical,
+    describe_runner,
+    encode_invocation,
+)
 from compiler_optimizer.shared.lease_context import EXECUTION_LEASE
 from compiler_optimizer.shared.manifest import parse_manifest, require, validate_path
 from compiler_optimizer.shared.v1 import contracts_pb2 as pb
 from compiler_optimizer.workers.docker_runner import DockerRunner, InfrastructureError
 from compiler_optimizer.workers.package import SubmissionPackage, package_from_files, unbundle
 from compiler_optimizer.workers.targets import DEFAULT_IMAGES
+
+DRAIN_FILE = "drain"
+
+
+def host_context(path):
+    """The host identity file, reduced to the bounded string fields a profile accepts."""
+    value = json.loads(Path(path).read_text()[:16384])
+    return {key: str(value[key])[:256] for key in sorted(HOST_FIELDS) if key in value}
 
 
 def worker_identity(root):
@@ -54,6 +67,9 @@ class WorkerExecutor:
         self.sequence = 0
         self.cancelled = threading.Event()
         self.lock = threading.Lock()
+
+    def drain_requested(self):
+        return (self.root / DRAIN_FILE).exists()
 
     def check(self, lease):
         self.fleet.CheckLease(
@@ -174,7 +190,11 @@ class WorkerExecutor:
 
     def run(self, stop, ready=None):
         self.runner.check_health()
-        profile = canonical(describe_runner(self.runner)).decode()
+        profile = describe_runner(self.runner)
+        if self.settings.worker_host_context is not None:
+            # Written by the trusted host bootstrap (action U): the real EC2 identity.
+            profile["host"] = host_context(self.settings.worker_host_context)
+        profile = canonical(profile).decode()
         self.fleet.Register(
             pb.FleetRegistration(identity=self.identity, profile_json=profile),
             timeout=10,
@@ -187,6 +207,12 @@ class WorkerExecutor:
         connection = None
         try:
             while not stop.is_set():
+                # Scale-in (action U): finish the active lease, then take nothing new.
+                # Only reached between jobs, because each job completes inside this loop.
+                if self.drain_requested():
+                    logging.info(json.dumps({"event": "worker_drained"}))
+                    stop.set()
+                    break
                 try:
                     if connection is None or not connection.is_open:
                         connection = RabbitProposalQueue(self.settings)._connect()
@@ -284,7 +310,9 @@ def run_worker(settings, stop, ready=None):
         else:
             target = settings.worker_target
         runner = DockerRunner(
-            DEFAULT_IMAGES[target], target=target, watchdog_directory=root / "watchdogs"
+            settings.worker_compiler_image or DEFAULT_IMAGES[target],
+            target=target,
+            watchdog_directory=root / "watchdogs",
         )
         executor = WorkerExecutor(settings, runner, root)
         try:

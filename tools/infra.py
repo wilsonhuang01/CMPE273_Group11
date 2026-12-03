@@ -1,17 +1,19 @@
-"""AWS environment provisioning (actions Q and R): `./project infra <command> --env <name>`.
+"""AWS environment provisioning (actions Q-V): `./project infra <command> --env <name>`.
 
 Terraform owns resources; this wrapper adds the rules Terraform cannot express:
 committed settings never contain credentials, plans are saved for review before
 apply, secrets are seeded in memory after apply, broker and cache credentials are
 put into service and rotated, and protected environments need an explicit
 confirmation before teardown. It also builds the Lambda packages reproducibly and
-runs the in-VPC service check (`validate`).
+runs the in-VPC service check (`validate`). The account-level release stack (ECR
+repositories and GitHub OIDC roles, action S) uses the `release-*` commands.
 """
 
 import argparse
 import datetime
 import hashlib
 import json
+import re
 import shutil
 import ssl
 import subprocess
@@ -27,6 +29,7 @@ ROOT = Path(__file__).resolve().parents[1]
 INFRA = ROOT / "infra" / "aws"
 STACK = INFRA / "environment"
 BOOTSTRAP = INFRA / "bootstrap"
+RELEASE_STACK = INFRA / "release"
 CONFIG = INFRA / "config"
 PLANS = ROOT / "var" / "infra"
 PACKAGES = PLANS / "lambda"
@@ -40,6 +43,16 @@ AUTH_ENFORCED_TAG = "AuthEnforced"
 ENVIRONMENTS = ("dev", "staging", "production")
 PROJECT = "cmpe273-optimizer"
 LOCAL_KEYS = {"cost_owner", "budget_alert_emails"}
+# Personal or site-specific settings that may be set locally but are not required
+# (actions T and V): who receives alarms, which client networks and DNS name the API uses.
+OPTIONAL_LOCAL_KEYS = {
+    "alarm_emails",
+    "api_allowed_cidrs",
+    "api_domain_name",
+    "api_hosted_zone_id",
+    "api_certificate_arn",
+}
+TLS_DAYS = {"ca": 825, "server": 397}
 SECRET_WORDS = ("password", "secret", "token", "access_key", "private_key", "credential")
 
 
@@ -77,16 +90,18 @@ def load_settings(environment, config=CONFIG):
     settings = _read_json(committed)
     if settings.get("environment") != environment:
         raise InfraError(f"{committed.name} must set environment to {environment!r}")
-    if LOCAL_KEYS & settings.keys():
-        raise InfraError(f"{committed.name} must not set {sorted(LOCAL_KEYS & settings.keys())}")
+    personal = (LOCAL_KEYS | OPTIONAL_LOCAL_KEYS) & settings.keys()
+    if personal:
+        raise InfraError(f"{committed.name} must not set {sorted(personal)}")
     for name in ("local.tfvars.json", f"{environment}.local.tfvars.json"):
         path = config / name
         if path.exists():
             local = _read_json(path)
-            unexpected = set(local) - LOCAL_KEYS
+            unexpected = set(local) - LOCAL_KEYS - OPTIONAL_LOCAL_KEYS
             if unexpected:
                 raise InfraError(
-                    f"{name} may only set {sorted(LOCAL_KEYS)}; found {sorted(unexpected)}"
+                    f"{name} may only set {sorted(LOCAL_KEYS | OPTIONAL_LOCAL_KEYS)}; "
+                    f"found {sorted(unexpected)}"
                 )
             settings.update(local)
             files.append(path)
@@ -405,7 +420,7 @@ def confirm(prompt, assume_yes):
 
 
 def cmd_check(_args):
-    for directory in (BOOTSTRAP, STACK):
+    for directory in (BOOTSTRAP, STACK, RELEASE_STACK):
         terraform(["fmt", "-check", "-recursive", "-diff"], directory)
         terraform(["init", "-backend=false", "-input=false"], directory)
         terraform(["validate"], directory)
@@ -415,6 +430,7 @@ def cmd_check(_args):
             raise InfraError(f"{environment}.tfvars.json has the wrong environment")
         if found := sorted(_secret_like_keys(settings)):
             raise InfraError(f"{environment}.tfvars.json contains credential-like keys {found}")
+    release_settings(CONFIG, require_owner=False)
     print("CHECKED: Terraform formatting, validation and committed environment settings")
 
 
@@ -467,6 +483,12 @@ def prepare(environment, packages=True):
     terraform(
         ["init", "-input=false", "-reconfigure", *backend_arguments(backend, environment)], STACK
     )
+    images = deployed_images(session.client("ssm"), environment)
+    if images:
+        print(f"{environment}: release images from /{PROJECT}/{environment}/release")
+    else:
+        print(f"{environment}: no release promoted yet; services and workers stay at zero")
+    files = [*files, release_images_argument(images)]
     return settings, files, session
 
 
@@ -488,6 +510,165 @@ def write_plan(environment, files, destroy=False):
     review.write_text(terraform(["show", "-no-color", str(plan)], STACK, capture=True))
     print(f"PLAN: {review.relative_to(ROOT)} (review before applying)")
     return plan
+
+
+def deployed_images(ssm, environment):
+    """Digests of the release promoted to this environment, or None before the first."""
+    try:
+        value = ssm.get_parameter(Name=f"/{PROJECT}/{environment}/release")["Parameter"]["Value"]
+    except ssm.exceptions.ParameterNotFound:
+        return None
+    images = json.loads(value)["images"]
+    if set(images) != {"app", "compiler"}:
+        raise InfraError(f"/{PROJECT}/{environment}/release does not name app and compiler")
+    return images
+
+
+def release_images_argument(images):
+    """Terraform keeps services in step with the release pointer (action S/T)."""
+    value = images or {"app": "", "compiler": ""}
+    return "-var=release_images=" + json.dumps(
+        {"app": value["app"], "compiler": value["compiler"]}, separators=(",", ":")
+    )
+
+
+# --- Internal TLS (action T) -------------------------------------------------------
+
+
+def _openssl(arguments, directory):
+    if not shutil.which("openssl"):
+        raise InfraError("openssl is required to issue internal certificates")
+    subprocess.run(["openssl", *arguments], cwd=directory, check=True, capture_output=True)
+
+
+def issue_internal_certificates(server_names, *, days=TLS_DAYS):
+    """A new CA plus one server certificate per name list, entirely in a private temporary
+    directory. Returns (ca_pem, {name: {certificate, private_key}}); the CA key is
+    deleted with the directory, so nothing can sign another certificate later."""
+    with tempfile.TemporaryDirectory(prefix="internal-tls-") as scratch:
+        directory = Path(scratch)
+        directory.chmod(0o700)
+        (directory / "ca.cnf").write_text(
+            "[req]\ndistinguished_name=dn\n[dn]\n"
+            "[ca]\nbasicConstraints=critical,CA:TRUE,pathlen:0\n"
+            "keyUsage=critical,keyCertSign,cRLSign\nsubjectKeyIdentifier=hash\n"
+        )
+        _openssl(
+            [
+                "req",
+                "-x509",
+                "-newkey",
+                "rsa:3072",
+                "-nodes",
+                "-sha256",
+                "-days",
+                str(days["ca"]),
+                "-subj",
+                f"/CN={PROJECT} internal CA",
+                "-config",
+                "ca.cnf",
+                "-extensions",
+                "ca",
+                "-keyout",
+                "ca.key",
+                "-out",
+                "ca.crt",
+            ],
+            directory,
+        )
+        issued = {}
+        for index, (name, names) in enumerate(sorted(server_names.items()), start=1):
+            if not names or any(not re.fullmatch(r"[a-z0-9.-]{1,253}", n) for n in names):
+                raise InfraError(f"invalid server names for {name}: {names}")
+            alt = ",".join(f"DNS:{n}" for n in names)
+            (directory / f"{name}.cnf").write_text(
+                "[req]\ndistinguished_name=dn\n[dn]\n[server]\n"
+                "basicConstraints=critical,CA:FALSE\n"
+                "keyUsage=critical,digitalSignature,keyEncipherment\n"
+                f"extendedKeyUsage=serverAuth\nsubjectAltName={alt}\n"
+            )
+            _openssl(
+                [
+                    "req",
+                    "-new",
+                    "-newkey",
+                    "rsa:2048",
+                    "-nodes",
+                    "-sha256",
+                    "-subj",
+                    f"/CN={names[0]}",
+                    "-config",
+                    f"{name}.cnf",
+                    "-keyout",
+                    f"{name}.key",
+                    "-out",
+                    f"{name}.csr",
+                ],
+                directory,
+            )
+            _openssl(
+                [
+                    "x509",
+                    "-req",
+                    "-sha256",
+                    "-in",
+                    f"{name}.csr",
+                    "-CA",
+                    "ca.crt",
+                    "-CAkey",
+                    "ca.key",
+                    "-set_serial",
+                    str(int(time.time()) * 100 + index),
+                    "-days",
+                    str(days["server"]),
+                    "-extfile",
+                    f"{name}.cnf",
+                    "-extensions",
+                    "server",
+                    "-out",
+                    f"{name}.crt",
+                ],
+                directory,
+            )
+            issued[name] = {
+                "certificate": (directory / f"{name}.crt").read_text(),
+                "private_key": (directory / f"{name}.key").read_text(),
+            }
+        return (directory / "ca.crt").read_text(), issued
+
+
+def store_internal_tls(
+    secrets, ssm, tls, *, force=False, issue=issue_internal_certificates, log=print
+):
+    """Issue certificates when any TLS secret is empty (or on rotation). Returns True when
+    new certificates were stored, so running services must be redeployed."""
+    names = tls["secrets"]
+    empty = [
+        name
+        for name in names.values()
+        if not secrets.describe_secret(SecretId=name).get("VersionIdsToStages")
+    ]
+    if not empty and not force:
+        log("internal TLS: certificates already issued")
+        return False
+    ca, issued = issue(tls["server_names"])
+    for key, name in sorted(names.items()):
+        secrets.put_secret_value(
+            SecretId=name,
+            SecretString=json.dumps(issued[key]),
+            ClientRequestToken=str(uuid.uuid4()),
+        )
+        log(f"internal TLS: {name} issued")
+    ssm.put_parameter(Name=tls["ca_parameter"], Value=ca, Type="String", Overwrite=True)
+    log(f"internal TLS: CA certificate in {tls['ca_parameter']} (CA key discarded)")
+    return True
+
+
+def redeploy_services(ecs, cluster, services, log=print):
+    """Restart tasks so they read new certificates or tokens."""
+    for service in services:
+        ecs.update_service(cluster=cluster, service=service, forceNewDeployment=True)
+        log(f"ECS {service}: new deployment started")
 
 
 def cmd_plan(args):
@@ -528,6 +709,9 @@ def activate_credentials(session):
     enforce_cache_auth(
         secrets, session.client("elasticache"), admin["cache_secret"], admin["cache_group_id"]
     )
+    tls = json.loads(terraform(["output", "-json", "internal_tls"], STACK, capture=True))
+    if store_internal_tls(secrets, session.client("ssm"), tls):
+        redeploy_services(session.client("ecs"), tls["cluster"], tls["services"])
 
 
 def cmd_rotate(args):
@@ -539,6 +723,13 @@ def cmd_rotate(args):
         "cache": admin["cache_secret"],
         "database": admin["database_secret"],
     }
+    if args.secret in ("tls", "all"):
+        tls = json.loads(terraform(["output", "-json", "internal_tls"], STACK, capture=True))
+        store_internal_tls(secrets, session.client("ssm"), tls, force=True)
+        redeploy_services(session.client("ecs"), tls["cluster"], tls["services"])
+        print("Workers read the CA at boot: run `./project ops refresh-workers` next.")
+        if args.secret == "tls":
+            return
     targets = chosen if args.secret == "all" else {args.secret: chosen[args.secret]}
     for name in targets.values():
         rotate_and_wait(secrets, name)
@@ -587,6 +778,83 @@ def cmd_output(args):
     print(terraform(["output", "-json", "environment_config"], STACK, capture=True))
 
 
+# --- Release stack (action S) ----------------------------------------------------
+
+
+def release_settings(config=CONFIG, require_owner=True):
+    """Committed release.tfvars.json plus the git-ignored cost owner."""
+    settings = _read_json(config / "release.tfvars.json")
+    if LOCAL_KEYS & settings.keys():
+        raise InfraError("release.tfvars.json must not set personal settings")
+    if found := sorted(_secret_like_keys(settings)):
+        raise InfraError(f"release.tfvars.json contains credential-like keys {found}")
+    if any(ch in settings.get("github_repository", "*") for ch in "*?"):
+        raise InfraError("github_repository must name one repository, without wildcards")
+    owner = None
+    local = config / "local.tfvars.json"
+    if local.exists():
+        owner = _read_json(local).get("cost_owner")
+    if require_owner and not owner:
+        raise InfraError("set cost_owner in infra/aws/config/local.tfvars.json")
+    return settings, owner
+
+
+def prepare_release(quiet=False):
+    """``quiet`` keeps init messages off stdout so command output stays parseable."""
+    settings, owner = release_settings()
+    backend = load_backend()
+    session = aws_session(settings["region"])
+    check_account(backend, caller_account(session))
+    terraform(
+        ["init", "-input=false", "-reconfigure", *backend_arguments(backend, "release")],
+        RELEASE_STACK,
+        capture=quiet,
+    )
+    return [f"-var-file={CONFIG / 'release.tfvars.json'}", f"-var=cost_owner={owner}"]
+
+
+def release_plan(variables, destroy=False):
+    PLANS.mkdir(parents=True, exist_ok=True)
+    plan = PLANS / f"release-{'destroy' if destroy else 'apply'}.tfplan"
+    terraform(
+        ["plan", "-input=false", *(["-destroy"] if destroy else []), *variables, f"-out={plan}"],
+        RELEASE_STACK,
+    )
+    review = plan.with_suffix(".txt")
+    review.write_text(terraform(["show", "-no-color", str(plan)], RELEASE_STACK, capture=True))
+    print(f"PLAN: {review.relative_to(ROOT)} (review before applying)")
+    return plan
+
+
+def cmd_release_plan(_args):
+    release_plan(prepare_release())
+
+
+def cmd_release_up(args):
+    plan = release_plan(prepare_release())
+    if not confirm("Apply the release stack (ECR repositories and GitHub roles)?", args.yes):
+        print("Not applied.")
+        return
+    terraform(["apply", "-input=false", str(plan)], RELEASE_STACK)
+    plan.unlink(missing_ok=True)
+    print("READY: release stack. Set the GitHub variables from `./project infra release-output`.")
+
+
+def cmd_release_output(_args):
+    prepare_release(quiet=True)
+    print(terraform(["output", "-json"], RELEASE_STACK, capture=True))
+
+
+def cmd_release_down(args):
+    plan = release_plan(prepare_release(), destroy=True)
+    print("Repositories that still hold images are not deleted (force_delete = false).")
+    if not confirm("Destroy the release stack?", args.yes):
+        print("Not destroyed.")
+        return
+    terraform(["apply", "-input=false", str(plan)], RELEASE_STACK)
+    plan.unlink(missing_ok=True)
+
+
 COMMANDS = {
     "check": cmd_check,
     "bootstrap": cmd_bootstrap,
@@ -596,6 +864,10 @@ COMMANDS = {
     "output": cmd_output,
     "rotate": cmd_rotate,
     "validate": cmd_validate,
+    "release-plan": cmd_release_plan,
+    "release-up": cmd_release_up,
+    "release-output": cmd_release_output,
+    "release-down": cmd_release_down,
 }
 
 
@@ -614,7 +886,7 @@ def main(argv=None):
     )
     parser.add_argument(
         "--secret",
-        choices=("broker", "cache", "database", "all"),
+        choices=("broker", "cache", "database", "tls", "all"),
         default="all",
         help="rotate: which credential to rotate now",
     )

@@ -1,0 +1,22 @@
+{
+  "comment": "Declared before the first cloud run (action W). Measured values are compared with these in var/acceptance/<env>/<run>/summary.json; change them only in a reviewed commit, never after seeing results.",
+  "tasks_per_scenario": 3,
+  "task_deadline_seconds": 1800,
+  "scenarios": {
+    "baseline": {"max_recovery_seconds": 0},
+    "coordinator-loss": {"max_recovery_seconds": 180},
+    "worker-crash": {"max_recovery_seconds": 900},
+    "worker-drain": {"max_recovery_seconds": 1200},
+    "broker-interruption": {"max_recovery_seconds": 900},
+    "cache-loss": {"max_recovery_seconds": 600},
+    "database-failover": {"max_recovery_seconds": 900},
+    "duplicate-delivery": {"max_recovery_seconds": 0},
+    "scaling": {"max_recovery_seconds": 1200},
+    "restore": {"max_recovery_seconds": 2700}
+  },
+  "concurrency": {
+    "submissions": 8,
+    "max_p95_latency_seconds": 1500,
+    "min_throughput_tasks_per_hour": 10
+  }
+}

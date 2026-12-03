@@ -9,6 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import grpc
 
+from compiler_optimizer.monitoring.cloudwatch import start_publisher
 from compiler_optimizer.monitoring.events import configure_logging
 from compiler_optimizer.monitoring.metrics import Metrics
 from compiler_optimizer.runtime.config import Settings
@@ -18,6 +19,7 @@ from compiler_optimizer.runtime.dependencies import check_coordinator, check_rab
 from compiler_optimizer.runtime.dispatch import SubmissionDispatcher
 from compiler_optimizer.runtime.fleet import FleetService
 from compiler_optimizer.runtime.fleet_client import check_fleet
+from compiler_optimizer.runtime.grpc_health import PUBLIC_METHODS, health_handler
 from compiler_optimizer.runtime.health import Readiness, health_server
 from compiler_optimizer.runtime.security import BearerAuth, validate_rpc_security
 from compiler_optimizer.runtime.transfer import ArtifactTransferService
@@ -49,6 +51,7 @@ def run(settings):
     executor = None
     repository = None
     dispatcher = None
+    readiness = {}  # set once the Readiness state exists; the gRPC health check reads it
     if settings.role == "coordinator":
         repository = Repository(
             settings.state_directory,
@@ -63,7 +66,7 @@ def run(settings):
         executor = ThreadPoolExecutor(max_workers=4)
         grpc_server = grpc.server(
             executor,
-            interceptors=(BearerAuth(settings.api_token),),
+            interceptors=(BearerAuth(settings.api_token, PUBLIC_METHODS),),
             maximum_concurrent_rpcs=8,
             options=[
                 ("grpc.max_receive_message_length", MAX_MESSAGE_BYTES),
@@ -103,6 +106,16 @@ def run(settings):
         if settings.execution_enabled:
             dispatcher = SubmissionDispatcher(repository, settings)
         rpc.add_WorkerHealthServiceServicer_to_server(WorkerHealthService(repository), grpc_server)
+        grpc_server.add_generic_rpc_handlers(
+            (
+                health_handler(
+                    lambda: (
+                        "state" in readiness
+                        and readiness["state"].snapshot()["infrastructure_ready"]
+                    )
+                ),
+            )
+        )
         host = settings.grpc_host.strip("[]")
         address = (
             f"[{host}]:{settings.grpc_port}" if ":" in host else f"{host}:{settings.grpc_port}"
@@ -150,17 +163,26 @@ def run(settings):
             execution_enabled=dispatcher is not None or worker_enabled,
             capabilities=capabilities,
         )
-        server = health_server(
-            (settings.health_host, settings.health_port),
-            state,
-            metrics=Metrics(repository=repository, readiness=state),
-        )
+        readiness["state"] = state
+        metrics = Metrics(repository=repository, readiness=state)
+        server = health_server((settings.health_host, settings.health_port), state, metrics=metrics)
         threads = [
             threading.Thread(target=server.serve_forever, daemon=True),
             threading.Thread(target=state.run, args=(stop,), daemon=True),
         ]
+        dispatcher_thread = None
         if dispatcher is not None:
-            threads.append(threading.Thread(target=dispatcher.run, args=(stop,), daemon=True))
+            dispatcher_thread = threading.Thread(target=dispatcher.run, args=(stop,), daemon=True)
+            threads.append(dispatcher_thread)
+        # CloudWatch (action V): repository-wide series come from coordinators only.
+        start_publisher(
+            settings,
+            metrics,
+            stop,
+            extra=(lambda: {"DispatcherAlive": int(dispatcher_thread.is_alive())})
+            if dispatcher_thread is not None
+            else None,
+        )
         if component is not None:
             threads.append(component)
         for thread in threads:

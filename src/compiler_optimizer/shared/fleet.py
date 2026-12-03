@@ -24,6 +24,22 @@ def canonical(value):
     return json.dumps(value, sort_keys=True, allow_nan=False).encode()
 
 
+# Optional host identity a trusted bootstrap records (action U); evidence, never trust input.
+HOST_FIELDS = frozenset(
+    {
+        "pool",
+        "instance_id",
+        "instance_type",
+        "availability_zone",
+        "ami_id",
+        "architecture",
+        "cpu_model",
+        "release",
+        "compiler_image",
+    }
+)
+
+
 def describe_runner(runner):
     return {
         "schema_version": 1,
@@ -47,7 +63,7 @@ def validate_profile(text):
     require(len(text.encode()) <= 65536, "worker profile too large")
     value = json.loads(text)
     require(
-        set(value)
+        set(value) - {"host"}
         == {
             "schema_version",
             "target",
@@ -68,6 +84,14 @@ def validate_profile(text):
         isinstance(value["hardware"], str) and len(value["hardware"].encode()) <= 4096,
         "invalid worker hardware",
     )
+    if "host" in value:
+        host = value["host"]
+        require(
+            isinstance(host, dict)
+            and set(host) <= HOST_FIELDS
+            and all(isinstance(v, str) and len(v) <= 256 for v in host.values()),
+            "invalid worker host context",
+        )
     for key in ("native_execution", "native_amd64", "supports_sanitizers"):
         require(type(value[key]) is bool, "invalid capability")
     require(value["measurement_version"] in (1, 2), "invalid measurement version")

@@ -4,7 +4,7 @@
 
 locals {
   environment_config = {
-    schema_version = 2
+    schema_version = 3
     project        = var.project
     environment    = var.environment
     region         = var.region
@@ -90,6 +90,41 @@ locals {
       }
       coordinator_environment = local.coordinator_environment
     }
+    # Actions T-V: read by `./project release deploy`, `./project ops` and
+    # `./project acceptance` instead of hard-coding names.
+    control_plane = {
+      cluster          = aws_ecs_cluster.main.name
+      services         = sort(keys(local.control_services))
+      namespace        = local.namespace
+      coordinator_rpc  = local.coordinator_rpc
+      api_endpoint     = local.api_enabled ? "${var.api_domain_name}:443" : ""
+      target_group_arn = local.api_enabled ? aws_lb_target_group.api[0].arn : ""
+      log_groups       = { for k, g in aws_cloudwatch_log_group.service : k => g.name }
+      release_ready    = local.release_ready
+    }
+    workers = {
+      auto_scaling_group = aws_autoscaling_group.worker.name
+      drain_hook         = local.worker_hooks.drain
+      target             = local.worker_target
+      log_group          = aws_cloudwatch_log_group.workers.name
+      evidence_bucket    = local.evidence_bucket
+    }
+    monitoring = {
+      namespace   = local.metrics_namespace
+      alarm_topic = aws_sns_topic.alarms.arn
+      dashboard   = aws_cloudwatch_dashboard.main.dashboard_name
+    }
+    operations = {
+      database_identifier = aws_db_instance.state.identifier
+      database_subnets    = aws_db_subnet_group.state.name
+      database_parameters = aws_db_parameter_group.state.name
+      database_kms_key    = aws_kms_key.data.arn
+      secrets_kms_key     = aws_kms_key.secrets.arn
+      data_security_group = aws_security_group.data.id
+      broker_id           = aws_mq_broker.main.id
+      cache_group_id      = aws_elasticache_replication_group.cache.id
+      multi_az_database   = var.database.multi_az
+    }
   }
 }
 
@@ -108,6 +143,20 @@ output "environment_config" {
 output "secret_names" {
   description = "Secrets that `./project infra up` seeds when they have no value."
   value       = [for s in aws_secretsmanager_secret.service : s.name]
+}
+
+# Read by `./project infra up` to issue internal gRPC certificates (action T).
+output "internal_tls" {
+  value = {
+    ca_parameter = aws_ssm_parameter.internal_ca.name
+    secrets      = { for k, s in aws_secretsmanager_secret.tls : k => s.name }
+    server_names = {
+      coordinator = [local.coordinator_dns]
+      agents      = [for role in local.agent_roles : "${role}.${local.namespace}"]
+    }
+    cluster  = aws_ecs_cluster.main.name
+    services = sort(keys(local.control_services))
+  }
 }
 
 # Read by `./project infra up` to seed and rotate credentials after apply.
