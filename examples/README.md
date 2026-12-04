@@ -1,6 +1,6 @@
 # Example programs
 
-The website offers thirteen C17 packages. Each directory contains `main.c`, a
+The website offers fifteen C17 packages. Each directory contains `main.c`, a
 `submission.json` manifest, and input/output fixtures under `tests/`.
 
 - `sum-array`: read a count (0–200,000) and that many integers (−1,000,000–1,000,000).
@@ -41,9 +41,17 @@ The website offers thirteen C17 packages. Each directory contains `main.c`, a
   (0–16,384) and that many integers (−1,000,000–1,000,000). Count pairs of indices
   i < j with value[i] > value[j]; equal values do not count. Testing every pair
   takes O(n²) work; merge-sort-based counting can achieve O(n log n).
+- `sum-array-unused-variables`: read a count (0–200,000) and that many integers
+  (−1,000,000–1,000,000). Print their sum while also accumulating the sum of
+  magnitudes and the number of zeros. An optimizing compiler can already remove
+  both unused computations.
+- `count-negatives-reparsed`: read a count (0–200,000) and that many integers
+  (−1,000,000–1,000,000). Print the number of negative values. The program
+  formats every validated integer as decimal text and parses it back before
+  testing its sign.
 
 Each package has three larger correctness fixtures, and `benchmark_test_ids`
-selects those fixtures instead of the small examples:
+selects those cases for benchmarking.
 
 - Ordinary array sum and statistics: 200,000 elements per case,
   covering mixed signs, repeated large values, and descending values.
@@ -53,6 +61,10 @@ selects those fixtures instead of the small examples:
   bubble sort at its supported maximum.
 - Slow prefix sums, distinct counts, and inversion counts: 16,384 elements per case,
   the supported maximum for each program.
+- Array sum with unused variables: 16,384 elements per case, covering a sum
+  beyond 32-bit range, mixed signs, and descending input.
+- Negative count with redundant parsing: 16,384 elements per case, covering
+  mixed signs, exclusively negative input, and nonnegative input with zeros.
 - Dot product: 200,000 pairs per case, covering mixed signs, large products, and
   cancellation.
 - Histogram and search: 200,000 elements per case, covering skewed distributions,

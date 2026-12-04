@@ -200,6 +200,32 @@ def test_browser_assets_and_permalink_do_not_submit(setup):
     rpc.submit.assert_not_called()
 
 
+def test_homepage_example_download_can_be_uploaded(setup):
+    adapter, rpc = setup
+    http = TestClient(create_app(adapter))
+    url = "/example-package.zip"
+    assert f'href="{url}"' in http.get("/").text
+    archive = http.get(url)
+    assert archive.status_code == 200
+    assert archive.headers["content-type"] == "application/zip"
+    assert archive.headers["content-disposition"] == (
+        'attachment; filename="sum-array-unused-variables.zip"'
+    )
+    package = read_package(ROOT / "examples/sum-array-unused-variables")
+    assert archive.content == package.package_bundle
+    receipt = http.post(
+        "/api/v1/packages",
+        content=archive.content,
+        headers={
+            "content-type": "application/zip",
+            "x-upload-id": str(uuid4()),
+            "x-package-sha256": hashlib.sha256(archive.content).hexdigest(),
+        },
+    )
+    assert receipt.status_code == 201
+    rpc.submit.assert_not_called()
+
+
 def test_restart_concurrent_retry_and_release_snapshot(setup):
     adapter, rpc = setup
     body = submission(adapter)
@@ -413,6 +439,8 @@ def test_cancel_reports_missing_backend_rpc_as_incompatible(setup):
         "prefix-sum-slow",
         "distinct-count-slow",
         "inversion-count-slow",
+        "sum-array-unused-variables",
+        "count-negatives-reparsed",
     ],
 )
 def test_catalog_examples_submit_the_selected_package(setup, example_id):
@@ -434,6 +462,8 @@ def test_catalog_examples_submit_the_selected_package(setup, example_id):
         "prefix-sum-slow",
         "distinct-count-slow",
         "inversion-count-slow",
+        "sum-array-unused-variables",
+        "count-negatives-reparsed",
     }
     example = next(item for item in catalog["examples"] if item["id"] == example_id)
     package = read_package(ROOT / "examples" / example_id)

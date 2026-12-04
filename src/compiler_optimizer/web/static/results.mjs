@@ -10,6 +10,15 @@ export function newestActivity(records) {
 }
 export const humanize = value => typeof value === 'string' ? value.replaceAll('_', ' ') : unavailable;
 const capitalize = value => humanize(value).replace(/^./, letter => letter.toUpperCase());
+const attemptOutcomes = {
+  completed: 'completed',
+  running: 'is running on a worker',
+  lease_expired: 'ended when the worker lease expired',
+  infrastructure_failure: 'ended after an infrastructure failure',
+  program_crash: 'ended after a program crash',
+  quarantined: 'was quarantined',
+  terminal: 'stopped without another retry',
+};
 export const reasonText = value => ({
   benchmark_not_qualified: 'The candidate did not meet the benchmark requirements.',
   no_reliable_improvement: 'No candidate demonstrated a reliable improvement.',
@@ -206,51 +215,96 @@ export function renderResults(root, task) {
   const activity = node('details', undefined, diagnostics); activity.className = 'agent-activity'; activity.open = activityOpen;
   node('summary', 'Agent activity', activity);
   node('p', 'These records show finished agent steps. Review decisions appear under Proposals and reviews.', activity);
+  const generatorRoles = ['performance', 'memory', 'architecture'];
+  const assessmentRoles = ['correctness', 'critic', 'benchmark'];
   const filterLabel = node('label', 'Filter by agent', activity);
   filterLabel.htmlFor = 'agent-activity-filter';
   const filter = node('select', undefined, activity); filter.id = 'agent-activity-filter';
-  for (const role of ['all', 'performance', 'memory', 'architecture', 'correctness', 'critic', 'benchmark']) {
+  for (const role of ['all', ...generatorRoles, ...assessmentRoles]) {
     const option = node('option', role === 'all' ? 'All agents' : role.charAt(0).toUpperCase() + role.slice(1), filter);
     option.value = role;
   }
   filter.value = activityFilter;
   const activityContent = node('div', undefined, activity);
   activityViews.set(root, {taskId: task?.task_id, terminal, details: activity, filter});
+  const records = newestActivity(task?.agent_activity || []).map(agent => ({agent, assessments: []}));
+  const generators = new Map();
+  for (const record of records) {
+    const {role, operation_id: proposalId, status} = record.agent;
+    if (!generatorRoles.includes(role) || !UUID.test(proposalId)) continue;
+    const previous = generators.get(proposalId);
+    if (!previous || (previous.agent.status === 'failed' && status === 'completed')) {
+      generators.set(proposalId, record);
+    }
+  }
+  const topLevel = records.filter(record => {
+    const {role, operation_id: operationId} = record.agent;
+    if (!assessmentRoles.includes(role)) return true;
+    // Assessment operation IDs contain the proposal ID, verification job ID, and attempt.
+    const generator = generators.get(operationId.split(':', 1)[0]);
+    if (!generator) return true;
+    generator.assessments.push(record.agent);
+    return false;
+  });
+  function activityItem(agent, list) {
+    const item = node('li', `${capitalize(agent.role)}: ${capitalize(agent.status)}${agent.error ? ` · ${humanize(agent.error)}` : ''}`, list);
+    for (const [key, name] of [['started_at_ms', 'Started'], ['finished_at_ms', 'Finished']]) {
+      node('p', `${name}: ${Number.isFinite(agent[key]) ? new Date(agent[key]).toLocaleString() : unavailable}`, item);
+    }
+    node('p', `Time taken: ${Number.isFinite(agent.duration_ms) && agent.duration_ms >= 0 ? `${(agent.duration_ms / 1000).toLocaleString(undefined, {maximumFractionDigits: 3})} s` : unavailable}`, item);
+    const meta = node('details', undefined, item);
+    node('summary', 'Operation details', meta);
+    node('p', `Backend identity: ${agent.backend_identity || 'Not recorded'}`, meta).className = 'identity';
+    node('p', `Operation: ${agent.operation_id}`, meta).className = 'identity';
+    return item;
+  }
   function showActivity() {
     activityContent.replaceChildren();
-    if (!task?.agent_activity?.length) {
+    if (!records.length) {
       node('p', 'No completed or failed agent steps recorded yet. Active steps appear after they finish.', activityContent);
       return;
     }
-    const records = newestActivity(task.agent_activity.filter(agent => filter.value === 'all' || agent.role === filter.value));
-    if (!records.length) {
+    const list = doc.createElement('ul');
+    for (const {agent, assessments} of topLevel) {
+      const matches = filter.value === 'all' || filter.value === agent.role;
+      const visible = matches ? assessments : assessments.filter(child => child.role === filter.value);
+      if (!matches && !visible.length) continue;
+      const item = activityItem(agent, list);
+      if (visible.length) {
+        const children = node('ul', undefined, item);
+        children.className = 'agent-assessments';
+        for (const assessment of visible) activityItem(assessment, children);
+      }
+    }
+    if (!list.children.length) {
       node('p', 'No recorded activity for this agent yet.', activityContent);
       return;
     }
-    const list = node('ul', undefined, activityContent);
-    for (const agent of records) {
-      const item = node('li', `${capitalize(agent.role)}: ${capitalize(agent.status)}${agent.error ? ` · ${humanize(agent.error)}` : ''}`, list);
-      for (const [key, name] of [['started_at_ms', 'Started'], ['finished_at_ms', 'Finished']]) {
-        node('p', `${name}: ${Number.isFinite(agent[key]) ? new Date(agent[key]).toLocaleString() : unavailable}`, item);
-      }
-      node('p', `Time taken: ${Number.isFinite(agent.duration_ms) && agent.duration_ms >= 0 ? `${(agent.duration_ms / 1000).toLocaleString(undefined, {maximumFractionDigits: 3})} s` : unavailable}`, item);
-      const meta = node('details', undefined, item);
-      node('summary', 'Operation details', meta);
-      node('p', `Backend identity: ${agent.backend_identity || 'Not recorded'}`, meta).className = 'identity';
-      node('p', `Operation: ${agent.operation_id}`, meta).className = 'identity';
-    }
+    activityContent.append(list);
   }
   filter.addEventListener('change', showActivity);
   showActivity();
-  const attempts = node('details', undefined, diagnostics);
+  const attempts = node('details', undefined, diagnostics); attempts.className = 'execution-attempts';
   node('summary', 'Execution attempts', attempts);
   if (!task?.recovery_events?.length) node('p', 'No execution attempt records have been published yet.', attempts);
   else {
-    node('p', 'Attempt numbers restart for each proposal. Attempt 1 is its first execution; higher numbers are retries.', attempts);
+    node('p', 'Each execution job starts at attempt 1. Higher attempt numbers are retries.', attempts);
+    const proposals = new Map((task.result?.candidates || []).map((candidate, index) =>
+      [candidate.proposal_id, {role: candidate.role, number: index + 1}]));
     const list = node('ul', undefined, attempts);
     for (const event of task.recovery_events) {
-      const item = node('li', `Attempt ${event.attempt}: ${humanize(event.status)}`, list);
-      node('p', `Proposal: ${event.proposal_id} · Worker: ${event.worker_id || unavailable}`, item).className = 'identity';
+      const proposal = proposals.get(event.proposal_id);
+      const role = proposal?.role || generators.get(event.proposal_id)?.agent.role;
+      const subject = role ? `${capitalize(role)} proposal` : 'Proposal';
+      const reference = proposal?.number ?? event.proposal_id.slice(0, 8);
+      const outcome = Object.hasOwn(attemptOutcomes, event.status) ?
+        attemptOutcomes[event.status] : `status: ${humanize(event.status)}`;
+      const elapsed = event.finished_at_ms - event.started_at_ms;
+      const hasDuration = Number.isFinite(event.started_at_ms) && Number.isFinite(event.finished_at_ms) && elapsed >= 0;
+      const duration = hasDuration ? ` · ${(elapsed / 1000).toLocaleString(undefined, {maximumFractionDigits: 3})} s elapsed` : '';
+      const item = node('li', undefined, list);
+      node('strong', `${subject} ${reference} · Attempt ${event.attempt} ${outcome}${duration}`, item);
+      node('p', `Proposal: ${event.proposal_id} · Job: ${event.job_id || unavailable} · Worker: ${event.worker_id || unavailable}`, item).className = 'identity';
       for (const [key, name] of [['started_at_ms', 'Started'], ['finished_at_ms', 'Finished']]) {
         node('p', `${name}: ${Number.isFinite(event[key]) ? new Date(event[key]).toLocaleString() : unavailable}`, item);
       }

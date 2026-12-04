@@ -300,8 +300,15 @@ test('cancel reports an older backend instead of suggesting an immediate retry',
   }, {ok: false, status: 503, json: async () => ({error: {code: 'incompatible_backend'}})});
 });
 
+const bundledExampleIds = [
+  'sum-array', 'dot-product', 'array-stats', 'matrix-multiply', 'prefix-sum',
+  'histogram', 'insertion-sort', 'linear-search', 'convolution', 'sum-array-slow',
+  'prefix-sum-slow', 'distinct-count-slow', 'inversion-count-slow',
+  'sum-array-unused-variables', 'count-negatives-reparsed',
+];
+
 test('every bundled example can be submitted and restored from browser storage', async () => {
-  for (const id of ['sum-array', 'dot-product', 'array-stats', 'matrix-multiply', 'prefix-sum', 'histogram', 'insertion-sort', 'linear-search', 'convolution', 'sum-array-slow', 'prefix-sum-slow', 'distinct-count-slow', 'inversion-count-slow']) {
+  for (const id of bundledExampleIds) {
     const env = environment();
     const record = await new SubmissionFlow(env).submit({...example, id});
     assert.equal(JSON.parse(env.requests[0].body).example_id, id);
@@ -311,7 +318,7 @@ test('every bundled example can be submitted and restored from browser storage',
 
 
 test('webpage lists every catalog example and previews the selected source', async () => {
-  const catalog = ['sum-array', 'dot-product', 'array-stats', 'matrix-multiply', 'prefix-sum', 'histogram', 'insertion-sort', 'linear-search', 'convolution', 'sum-array-slow', 'prefix-sum-slow', 'distinct-count-slow', 'inversion-count-slow'].map(id => ({
+  const catalog = bundledExampleIds.map(id => ({
     ...example, id, label: id, backend: 'unavailable', description: `Description for ${id}`,
     sources: [{name: 'main.c', text: `/* ${id} */`}],
   }));

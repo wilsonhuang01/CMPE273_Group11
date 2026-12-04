@@ -136,9 +136,10 @@ summary { cursor: pointer; font-weight: 650; padding: .8rem 0; }
 }
 .agent-activity select { max-width: 320px; }
 .agent-activity label { font-size: .875rem; }
-.agent-activity ul { list-style: none; padding: 0; display: grid; gap: .8rem; }
-.agent-activity li { border: 1px solid #dde5ed; border-radius: .5rem; padding: 1rem; overflow-wrap: anywhere; }
-.agent-activity li p { margin: .4rem 0 0; font-size: .875rem; }
+:is(.agent-activity, .execution-attempts) ul { list-style: none; padding: 0; display: grid; gap: .8rem; }
+.agent-activity .agent-assessments { margin: .8rem 0 0; padding-inline-start: .75rem; border-inline-start: 2px solid #dde5ed; }
+:is(.agent-activity, .execution-attempts) li { border: 1px solid #dde5ed; border-radius: .5rem; padding: 1rem; overflow-wrap: anywhere; }
+:is(.agent-activity, .execution-attempts) li p { margin: .4rem 0 0; font-size: .875rem; }
 pre { max-height: 32rem; }
 .downloads { border-top: 1px solid #dde5ed; margin-top: 1.8rem; padding-top: .4rem; }
 .downloads p:empty, #stop-status:empty, #download-status:empty { display: none; }

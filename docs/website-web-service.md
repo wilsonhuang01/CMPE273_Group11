@@ -96,10 +96,11 @@ This validates the API locally, not interactive browser flows or AWS.
 Open `/` to choose an allowlisted C17 example: `sum-array`, `dot-product`,
 `array-stats`, `matrix-multiply`, `prefix-sum`, `histogram`, `insertion-sort`,
 `linear-search`, `convolution`, `sum-array-slow`, `prefix-sum-slow`,
-`distinct-count-slow`, or `inversion-count-slow`. The four `-slow` examples are
+`distinct-count-slow`, `inversion-count-slow`, `sum-array-unused-variables`, or
+`count-negatives-reparsed`. The four `-slow` examples are
 explicitly labeled as intentionally inefficient. They produce correct results
 using quadratic algorithms, with at least 1,024 elements in every benchmark
-fixture. All thirteen have correct expected-output fixtures. See
+fixture. All fifteen have correct expected-output fixtures. See
 [example input formats](../examples/README.md). The page renders source
 with text nodes, displays the native target from the server catalog, and labels
 missing backend provenance and performance qualification explicitly. Unavailable
@@ -273,6 +274,9 @@ AWS and W11's complete acceptance matrix remain unvalidated.
 
 ## Bounded package uploads (W08)
 
+Choose **Download example package (.zip)** under **Use your own code** for a
+ready-to-upload C17 archive with source, a manifest, and test fixtures.
+
 Choose a Package ZIP, then select Validate and save package. This saves the ZIP
 and upload identity to IndexedDB before asking the server to validate it. Validation
 does not run the optimizer. Inspect the escaped uploaded source preview and native
@@ -350,8 +354,9 @@ The browser separates setup from task results. A task link shows the run overvie
 and outcome, while New run returns to the example/upload workflow. Connection
 details, source comparisons and backend identifiers are expandable. Agent activity
 has an All agents / per-agent filter that survives polling updates. The UI calls
-recovery records **Execution attempts**, explaining that numbering restarts per
-proposal and includes successful first executions. Cancelled tasks explicitly say
+recovery records **Execution attempts**. Each heading identifies the proposal,
+attempt number, outcome, and elapsed time when recorded. Numbering restarts per
+execution job. Cancelled tasks explicitly say
 **Task cancelled**. Selection reasons use plain-language descriptions.
 
 The task panel offers **Cancel task** for active tasks. Its same-origin,
@@ -507,9 +512,11 @@ service restarts. The CLI supports `--strictness custom --criteria-file criteria
 reuse both arguments for a saved request. Numeric explanations and inputs are in
 **Policy explanations and criteria**; the selector description stays qualitative.
 
-Agent activity is displayed newest start first, including activity within each
-proposal. Equal start times retain their order; records without start times appear
-last. Sorting does not alter stored receipts or the selected agent filter.
+Agent activity groups correctness, critic, and benchmark steps under the
+generation activity for the same proposal. Standalone steps remain visible.
+Generation entries and their nested steps are each ordered newest start first,
+with missing start times last. Filtering by an assessment agent keeps the
+corresponding generation entry visible for context.
 
 Proposal measurements include original/candidate runtime variability (MAD divided
 by median, displayed as a percentage), median RSS where recorded, and existing
