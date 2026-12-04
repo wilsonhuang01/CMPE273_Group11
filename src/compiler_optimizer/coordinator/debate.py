@@ -18,9 +18,10 @@ from compiler_optimizer.workers.workloads import fixture, matches_reference
 
 
 class DebateCoordinator(CohortCoordinator):
-    def __init__(self, *args, debate_policy=None, **kwargs):
+    def __init__(self, *args, debate_policy=None, strategy_history=False, **kwargs):
         super().__init__(*args, **kwargs)
         self.debate_policy = debate_policy
+        self.strategy_history = strategy_history
         self._debate_policy_ref = (
             self.repository.artifacts.put(debate_policy.encode()) if debate_policy else None
         )
@@ -163,10 +164,8 @@ class DebateCoordinator(CohortCoordinator):
     def _loop_feedback(self, task_id, slot):
         """Return the previous outcome to the next generator without adapting to timing noise."""
         repo = self.repository
-        progress = next(
-            (p for p in repo.selection_progress(task_id) if p["proposal_id"] == slot["parent_id"]),
-            None,
-        )
+        outcomes = {p["proposal_id"]: p for p in repo.selection_progress(task_id)}
+        progress = outcomes.get(slot["parent_id"])
         if progress is None:
             return False
         with repo._transaction(write=False) as db:
@@ -174,9 +173,8 @@ class DebateCoordinator(CohortCoordinator):
             request = repo._load(
                 db, "requests", pb.OptimizationRequest, "proposal_id", slot["parent_id"]
             )
-        parent = next(
-            (p for p in repo.list_proposals(task_id) if p.proposal_id == slot["parent_id"]), None
-        )
+        proposals = {p.proposal_id: p for p in repo.list_proposals(task_id)}
+        parent = proposals.get(slot["parent_id"])
         patch = next(
             (
                 row
@@ -186,7 +184,8 @@ class DebateCoordinator(CohortCoordinator):
             None,
         )
         audit = repo.preview_debate_selection(task_id)
-        candidate = next(c for c in audit["candidates"] if c["proposal_id"] == slot["parent_id"])
+        candidates = {c["proposal_id"]: c for c in audit["candidates"]}
+        candidate = candidates[slot["parent_id"]]
         feedback = {
             "outcome": progress["status"],
             "reasons": candidate["reasons"],
@@ -196,6 +195,17 @@ class DebateCoordinator(CohortCoordinator):
                 "do not repeat the previous source."
             ),
         }
+        if self.strategy_history:
+            feedback["attempted_transformations"] = [
+                {
+                    "transformation": proposals[identifier].transformation,
+                    "rationale": proposals[identifier].rationale[:320],
+                    "outcome": ", ".join(candidates[identifier]["reasons"])[:320]
+                    or outcomes[identifier]["status"],
+                }
+                for prior in repo.debate_run(task_id)["slots"][: slot["round_number"] - 1]
+                if (identifier := prior["proposal_id"]) in proposals and identifier in outcomes
+            ]
         if previous.get("message"):
             key = (
                 "generation_error"

@@ -327,6 +327,7 @@ class Adapter:
                         custom_criteria=body.get("strictness_criteria"),
                     )
                 header.meta.task_id = body["request_id"]
+                header.website_task = True
                 db.execute(
                     "INSERT INTO requests VALUES (?, ?, ?, ?, ?)",
                     (

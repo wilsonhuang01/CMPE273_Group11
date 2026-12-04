@@ -94,6 +94,8 @@ message OptimizationRequest {
   optional string revision_context_json = 8;
   // Bounded, advisory source analysis bound to this task's baseline.
   optional string behavior_context_json = 9;
+  // Advisory measurements from the original program on search workloads.
+  optional string baseline_profile_json = 10;
 }
 
 message AgentProvenance {
@@ -311,6 +313,7 @@ message PackageUploadHeader {
   string target = 3;
   string strictness_policy = 4;
   string custom_policy_json = 5;
+  bool website_task = 6;
 }
 
 message PackageUploadFrame {

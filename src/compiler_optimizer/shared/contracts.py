@@ -267,6 +267,13 @@ def validate_message(message: Message) -> None:
 
             require(message.manifest.language == "c17", "behavior context requires C17")
             parse_behavior(message.behavior_context_json)
+        if isinstance(message, pb.OptimizationRequest) and message.HasField(
+            "baseline_profile_json"
+        ):
+            from compiler_optimizer.shared.baseline_profile import parse_baseline_profile
+
+            require(message.manifest.language != "cuda17", "baseline profile requires CPU source")
+            parse_baseline_profile(message.baseline_profile_json)
         if isinstance(message, pb.Proposal):
             if message.HasField("ir"):
                 from compiler_optimizer.workers.llvm_ir import validate_ir

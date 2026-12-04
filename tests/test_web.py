@@ -81,6 +81,7 @@ def test_http_submission_and_read_contracts(setup):
     validate("task", task.json())
     assert task.json()["state"] == "queued"
     assert rpc.submit.call_count == 1
+    assert rpc.submit.call_args.args[0].website_task
     assert reply.headers["cache-control"] == "no-store"
 
 

@@ -396,12 +396,23 @@ hash-verified, limited to 128 KiB per bundle, and rendered as text. Missing or
 unpreviewable generated source is explicitly unavailable; raw failed model replies
 are not presented as generated program source.
 
-For automatic candidate feedback loops, set `CANDIDATE_MAX_TRIES` on the
-coordinator (see [bounded search](debate.md#search-until-an-improvement-is-found)).
-Use `CANDIDATE_MAX_TRIES=6` to reserve two slots each for Performance, Memory and
-Architecture, in that repeating order. Restart the coordinator after changing its
-environment. Search can still stop early when an improvement is found or another
-budget is exhausted.
+**New Task** defaults to six tries, with slots for Performance, Memory and
+Architecture in that repeating order. Set `CANDIDATE_MAX_TRIES` on the coordinator
+to override the default, or set `DEBATE_POLICY_JSON` for an explicit policy.
+Restart the coordinator after changing its environment. Search stops when a
+candidate qualifies or another [search budget](debate.md#search-until-an-improvement-is-found)
+is exhausted. Model generators see the earlier proposed strategies and outcomes,
+along with the previous patch and any actionable model or compiler diagnostics.
+
+On native workers with RPC agents, New Task collects advisory timing and input
+sizes from up to two search benchmarks before generating proposals. For C17
+programs that use libc `scanf`, a separate instrumented run can estimate its
+share of process CPU time. The sample is included only when the run reproduces
+the original return status, stdout and stderr. Holdout inputs stay out of the
+prompt. The existing paired benchmarks determine whether a change qualifies.
+Model repair and token limits are configured on the agent services.
+[Model agent settings](model-agents.md#configuration)
+
 Completed results include a validated `candidate_loop` summary: `tries_used`,
 `max_tries`, and `stop_reason`. The browser shows the used search budget and why
 search stopped. Reserved candidates left unused after an early improvement are
@@ -427,8 +438,11 @@ agent-call limits, lack of actionable progress, and execution recovery failures
 have separate messages. Known terminal recovery receipts provide the specific
 cause, such as rejected execution evidence, a confirmed program crash, or an
 exhausted retry budget. Unrecognized recovery causes keep the generic message. Unknown reasons retain the generic assessment explanation;
-raw internal diagnostics are not displayed. Generated-source headings use the same
-explanation as the proposal card. Saved reports and selection decisions are unchanged.
+raw internal diagnostics are not displayed. Under **Checks and reviews**, a
+Critic rejection shows its summary and blocking findings, and an abstention
+shows its summary and findings with their recorded severities.
+Generated-source headings use the same explanation as the proposal card. Saved
+reports and selection decisions are unchanged.
 
 Historical candidate failures may omit the outer evidence version. The adapter
 accepts the known generation, assessment, and terminal-recovery failure formats

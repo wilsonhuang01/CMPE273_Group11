@@ -137,7 +137,9 @@ class ArtifactTransferService(rpc.ArtifactTransferServiceServicer):
                         version=1, bundle=self.repository.artifacts.put(package.source_bundle)
                     ),
                 )
-            return self.coordinator.SubmitSubmission(submission, context)
+            return self.coordinator.accept_submission(
+                submission, context, website_task=header.website_task
+            )
 
     def ListArtifacts(self, request, context):
         with transfer_errors(context):

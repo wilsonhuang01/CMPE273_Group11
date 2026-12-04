@@ -103,8 +103,9 @@ On ECS (action T) the task role supplies credentials instead; no keys are needed
 | `MODEL_REGION` | `AWS_REGION` | Required for Bedrock |
 | `MODEL_TIMEOUT_SECONDS` | 60 | 1–115; also capped by the RPC deadline |
 | `MODEL_MAX_RETRIES` | 2 | 0–5 retries for throttling/transient faults only |
-| `MODEL_MAX_REPAIRS` | 1 | 0–3 follow-ups that explain a rejected reply to the model |
-| `MODEL_MAX_OUTPUT_TOKENS` | 4096 | 256–16384; truncated replies are rejected |
+| `MODEL_MAX_REPAIRS` | 1 | 0–3 additional attempts for rejected or truncated replies |
+| `MODEL_MAX_OUTPUT_TOKENS` | 4096 | Initial output limit, 256–16384 |
+| `MODEL_OUTPUT_TOKEN_CEILING` | Larger of 8192 and the initial limit | Upper bound on a truncation retry. Set it within the chosen model's supported output limit. |
 | `MODEL_TEMPERATURE` | 0 | 0–1 |
 | `MODEL_MAX_CALLS_PER_TASK` | 12 | 1–100 calls per task, per agent service |
 | `MODEL_MAX_TOKENS_PER_TASK` | 200000 | 1000–5,000,000 input+output tokens |
@@ -114,6 +115,11 @@ On ECS (action T) the task role supplies credentials instead; no keys are needed
 The coordinator's `AGENT_TIMEOUT_SECONDS` (≤120) bounds the whole RPC, including
 artifact upload. Each model call gets the smaller of `MODEL_TIMEOUT_SECONDS` and
 the time left on that deadline. Retries and repairs count against the task budget.
+The structured caller doubles the output limit up to the ceiling only when the
+provider reports `max_tokens`. The retry requests a complete response and uses
+one repair attempt. The call log records the truncation and the limit it hit.
+Set the ceiling to the initial limit to disable this retry. Model temperature
+stays at its configured value throughout the task.
 Exceeding it returns `RESOURCE_EXHAUSTED`.
 
 ## Records and provenance

@@ -29,8 +29,10 @@ from compiler_optimizer.shared.manifest import ContractError, require
 from compiler_optimizer.shared.recovery import RecoveryPolicy
 from compiler_optimizer.shared.selection import SelectionPolicy
 from compiler_optimizer.shared.snippet import MAX_SOURCE_BYTES
+from compiler_optimizer.shared.v1 import contracts_pb2 as pb
 from compiler_optimizer.storage.errors import ArtifactError, ClaimLost, StateError
 from compiler_optimizer.workers.baseline import run_baseline
+from compiler_optimizer.workers.baseline_profile import profile_baseline
 from compiler_optimizer.workers.docker_runner import DockerRunner, InfrastructureError
 from compiler_optimizer.workers.package import package_from_files, unbundle
 from compiler_optimizer.workers.remote import RemoteRunner, matching_workers
@@ -315,6 +317,8 @@ class SubmissionDispatcher:
         frozen_session = repo.get_selection_session(task_id)
         selection_policy = SelectionPolicy.parse(config["selection_policy"])
         debate_policy = None
+        baseline_profile = None
+        website_task = config.get("website_task", False)
         from compiler_optimizer.shared.debate import DebatePolicy
 
         if "debate_policy" in config:
@@ -322,30 +326,42 @@ class SubmissionDispatcher:
         if frozen_session is None:
             verification = VerificationPlan.parse(config["verification_plan"])
             analysis = repo.snippet_analysis(task_id)
-            if analysis and analysis.get("workload_design"):
+            design_workloads = analysis and analysis.get("workload_design")
+            profile_workloads = (
+                website_task and agent_client is not None and runner.native_execution
+            )
+            if design_workloads or profile_workloads:
                 repo.checkpoint_execution(task_id, "checking_workloads")
-                binary = next(
+                binary_ref = next(
                     pb_ref
                     for pb_ref in repo.list_artifacts(task_id)
                     if pb_ref["kind"] == "binary"
                     and pb_ref["owner_id"] == f"{baseline.job_id}/{baseline.attempt}"
                 )
-                from compiler_optimizer.shared.v1 import contracts_pb2 as pb
-
+                binary = repo.artifacts.get(
+                    pb.ArtifactRef(
+                        **{key: binary_ref[key] for key in ("key", "sha256", "size_bytes")}
+                    )
+                )
+            if design_workloads:
                 verification = freeze_workloads(
                     package,
                     verification,
                     runner,
                     analysis,
-                    repo.artifacts.get(
-                        pb.ArtifactRef(
-                            **{key: binary[key] for key in ("key", "sha256", "size_bytes")}
-                        )
-                    ),
+                    binary,
                     extra_excluded=(
                         (case["stdin"].encode(), tuple(case["args"]))
                         for case in (debate_policy.heldout_cases if debate_policy else ())
                     ),
+                )
+            if profile_workloads:
+                baseline_profile = profile_baseline(
+                    package,
+                    verification,
+                    runner,
+                    binary,
+                    active=lambda: stop is None or not stop.is_set(),
                 )
             if verification.workloads and debate_policy is None:
                 debate_policy = DebatePolicy(
@@ -367,12 +383,14 @@ class SubmissionDispatcher:
 
             coordinator_type = DebateCoordinator
             debate_options["debate_policy"] = debate_policy
+            debate_options["strategy_history"] = website_task
         coordinator = coordinator_type(
             repo,
             runner,
             self.broker_factory(),
             recovery=self.recovery_factory(runner, RecoveryPolicy.parse(config["recovery_policy"])),
             agent_client=agent_client,
+            baseline_profile=baseline_profile,
             **debate_options,
         )
         coordinator.resume_locked(task_id, **options)

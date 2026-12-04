@@ -39,8 +39,10 @@ from compiler_optimizer.agents.rpc_client import AgentUnavailable
 from compiler_optimizer.agents.rpc_service import AgentService
 from compiler_optimizer.agents.rpc_store import AgentStore
 from compiler_optimizer.agents.snippet import LINK_PROBE, analyze_snippet
+from compiler_optimizer.client import prepare_upload, upload_frames
 from compiler_optimizer.runtime.coordinator import CoordinatorService
 from compiler_optimizer.runtime.dispatch import SubmissionDispatcher
+from compiler_optimizer.runtime.transfer import ArtifactTransferService
 from compiler_optimizer.shared.agents_rpc import valid_backend
 from compiler_optimizer.shared.manifest import ContractError
 from compiler_optimizer.shared.patches import apply_patch
@@ -266,6 +268,27 @@ def test_bedrock_truncated_reply_is_rejected():
         client(BedrockProvider("us-east-1", client=stub)).complete(
             "t", "c", "s", [{"role": "user", "text": "x"}]
         )
+
+
+def test_generation_raises_output_cap_only_after_provider_truncation(tmp_path):
+    store = AgentStore(tmp_path / "agent")
+    stub = StubBedrock(
+        converse_response('{"unfinished"', stop="max_tokens"),
+        converse_response(json.dumps(PATCH)),
+    )
+    model = client(BedrockProvider("us-east-1", client=stub), store, output_token_ceiling=6000)
+    assignment = request()
+    backend = ModelPatchBackend(model, pb.PERFORMANCE)
+    assert json.loads(backend.generate(assignment, {"main.c": SOURCE}))["edits"] == PATCH["edits"]
+    assert [call["inferenceConfig"] for call in stub.requests] == [
+        {"maxTokens": 4096, "temperature": 0},
+        {"maxTokens": 6000, "temperature": 0},
+    ]
+    assert "unfinished" not in str(stub.requests[1]["messages"])
+    assert [row["stop_reason"] for row in store.list_model_calls(assignment.meta.task_id)] == [
+        "max_tokens",
+        "end_turn",
+    ]
 
 
 def test_missing_boto3_reports_unavailable(monkeypatch):
@@ -589,6 +612,75 @@ def test_model_agents_optimize_a_new_program_through_unchanged_gates(
     # Completed work is reused: no new model calls on a coordinator rerun.
     assert coordinator.run(task) == report
     assert len(generator.calls) == len(correctness.calls) == len(critic.calls) == 1
+
+
+def test_website_new_task_profiles_and_retries_with_strategy_history(
+    tmp_path,
+    agents,  # noqa: F811
+    local_agent,  # noqa: F811
+    new_program,
+):
+    def unroll_variant(factor):
+        return {
+            "transformation": f"unroll-loop-{factor}x",
+            "rationale": f"Try unrolling by {factor}.",
+            "edits": [
+                {
+                    "path": "main.c",
+                    "old": "int main(void) {",
+                    "new": f"int main(void) {{ /* alternate {factor} */",
+                }
+            ],
+        }
+
+    invalid = {**PATCH, "edits": [{**PATCH["edits"][0], "old": "missing text"}]}
+    generator = Scripted(
+        ModelUnavailable("no snippet analysis"),
+        unroll_variant(2),
+        unroll_variant(4),
+        invalid,
+        PATCH,
+    )
+    settings, _ = model_services(local_agent, agents, {"performance": (pb.PERFORMANCE, generator)})
+    package = read_package(new_program)
+    runner = MeasuredRunner(package)
+    runner.native_execution = True
+    runner.metrics["architecture"] = runner.metrics["baseline"]
+    repo = Repository(tmp_path / "website")
+    config = {**default_workflow(), "agent_backend": "rpc", "agents": ["performance"]}
+    transfer = ArtifactTransferService(
+        repo,
+        CoordinatorService(repo, workflow_configuration=config),
+        compiler_resolver=lambda _, language: runner.compiler(language),
+    )
+    header = prepare_upload(package, tmp_path / "upload.json")
+    header.website_task = True
+    task = header.meta.task_id
+    transfer.UploadPackage(
+        upload_frames(header, package.package_bundle), Mock(time_remaining=lambda: 30)
+    )
+    assert repo.get_execution(task)["configuration"]["website_task"]
+    dispatcher = SubmissionDispatcher(
+        repo,
+        settings,
+        runner_factory=lambda _: runner,
+        broker_factory=lambda: CohortBroker(repo),
+        recovery_factory=lambda *_: None,
+    )
+    assert dispatcher.run_once()
+    result = repo.selection_report(task)[1]
+    assert result["status"] == "selected"
+    assert result["candidate_loop"]["tries_used"] == 3
+    assert repo.debate_run(task)["policy"]["max_rounds"] == 6
+    assert "Original program baseline measurements" in generator.calls[1]["messages"][0]["text"]
+    assert "repeats an attempted strategy" in generator.calls[3]["messages"][-1]["text"]
+    third = generator.calls[4]["messages"][0]["text"]
+    assert "unroll-loop-2x" in third and "attempted_transformations" in third
+    assert "patch context is missing or ambiguous" in third
+    assert [p.transformation for p in repo.list_proposals(task)] == [
+        "unroll-loop-2x",
+        PATCH["transformation"],
+    ]
 
 
 def test_unavailable_model_consumes_attempt_and_reports_unavailable(

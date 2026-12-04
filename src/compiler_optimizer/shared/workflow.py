@@ -30,7 +30,7 @@ def validate_workflow(value):
         isinstance(value, dict)
         and expected - {"execution_backend", "agent_backend"}
         <= set(value)
-        <= expected | {"debate_policy"},
+        <= expected | {"debate_policy", "website_task"},
         "invalid workflow",
     )
     require(
@@ -40,6 +40,7 @@ def validate_workflow(value):
         type(value["schema_version"]) is int and value["schema_version"] == 1, "workflow version"
     )
     require(value.get("agent_backend", "local") in {"local", "rpc"}, "invalid agent backend")
+    require(type(value.get("website_task", False)) is bool, "invalid website task flag")
     names = value["agents"]
     require(
         isinstance(names, list)

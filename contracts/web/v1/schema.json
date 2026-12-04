@@ -232,6 +232,35 @@
               "type": "null"
             }
           ]
+        },
+        "review_summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "blocking_findings": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048
+          }
+        },
+        "review_findings": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "severity": {"enum": ["info", "warning", "error"]},
+              "message": {"type": "string", "minLength": 1, "maxLength": 2048}
+            },
+            "required": ["severity", "message"]
+          }
         }
       },
       "required": [

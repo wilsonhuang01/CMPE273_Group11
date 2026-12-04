@@ -344,6 +344,45 @@ test('duplicate proposals explain skipped assessment in cards and generated sour
   assert.doesNotMatch(text(), /assessment failed|No benchmark measurements recorded for this proposal/);
 });
 
+test('critic rejection shows the recorded summary and blocking findings as text', () => {
+  const {root, text} = documentDouble();
+  const task = {state: 'completed', result: {candidates: [{
+    proposal_id: ID, state: 'excluded', reasons: ['review_veto_or_abstention'],
+    checks: [{name: 'critic reviewer', outcome: 'rejected', reason: null,
+      review_summary: 'Changed input validation.',
+      blocking_findings: ['read_count accepts < 0.', 'The empty-input case reads past the array.'],
+    }],
+  }]}};
+  renderResults(root, task);
+  assert.match(text(), /Critic reviewer\nrejected\nChanged input validation\./);
+  assert.match(text(), /read_count accepts < 0\./);
+  assert.match(text(), /The empty-input case reads past the array\./);
+  task.result.candidates[0].checks = [{name: 'critic reviewer', outcome: 'rejected', reason: null}];
+  renderResults(root, task);
+  assert.match(text(), /Critic reviewer\nrejected\nNo rejection details were recorded\./);
+});
+
+test('critic abstention explains why the review could not approve', () => {
+  const {root, text} = documentDouble();
+  const task = {state: 'completed', result: {candidates: [{
+    proposal_id: ID, state: 'excluded', reasons: ['review_veto_or_abstention'],
+    checks: [{name: 'critic reviewer', outcome: 'abstained', reason: null,
+      review_summary: 'Edge-case coverage is missing.',
+      review_findings: [
+        {severity: 'warning', message: 'Only spaces and tabs are skipped.'},
+        {severity: 'info', message: 'The original parser accepts vertical tabs.'},
+      ],
+    }],
+  }]}};
+  renderResults(root, task);
+  assert.match(text(), /Critic reviewer\nabstained\nEdge-case coverage is missing\./);
+  assert.match(text(), /Warning: Only spaces and tabs are skipped\./);
+  assert.match(text(), /Info: The original parser accepts vertical tabs\./);
+  task.result.candidates[0].checks = [{name: 'critic reviewer', outcome: 'abstained', reason: null}];
+  renderResults(root, task);
+  assert.match(text(), /Critic reviewer\nabstained\nNo abstention details were recorded\./);
+});
+
 test('search limits and real assessment failures have distinct messages', () => {
   for (const [reason, message, skipped] of [
     ['time_budget_exhausted', /configured search time limit was reached/, true],

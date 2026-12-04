@@ -186,7 +186,7 @@ class Submission(_message.Message):
     def __init__(self, meta: _Optional[_Union[Metadata, _Mapping]] = ..., manifest: _Optional[_Union[SubmissionManifest, _Mapping]] = ..., package: _Optional[_Union[ArtifactRef, _Mapping]] = ..., source: _Optional[_Union[SourceVersion, _Mapping]] = ..., compiler: _Optional[_Union[CompilerSettings, _Mapping]] = ..., strictness_policy: _Optional[str] = ..., custom_policy_json: _Optional[str] = ...) -> None: ...
 
 class OptimizationRequest(_message.Message):
-    __slots__ = ("meta", "proposal_id", "role", "manifest", "source", "compiler", "replay_patch", "revision_context_json", "behavior_context_json")
+    __slots__ = ("meta", "proposal_id", "role", "manifest", "source", "compiler", "replay_patch", "revision_context_json", "behavior_context_json", "baseline_profile_json")
     META_FIELD_NUMBER: _ClassVar[int]
     PROPOSAL_ID_FIELD_NUMBER: _ClassVar[int]
     ROLE_FIELD_NUMBER: _ClassVar[int]
@@ -196,6 +196,7 @@ class OptimizationRequest(_message.Message):
     REPLAY_PATCH_FIELD_NUMBER: _ClassVar[int]
     REVISION_CONTEXT_JSON_FIELD_NUMBER: _ClassVar[int]
     BEHAVIOR_CONTEXT_JSON_FIELD_NUMBER: _ClassVar[int]
+    BASELINE_PROFILE_JSON_FIELD_NUMBER: _ClassVar[int]
     meta: Metadata
     proposal_id: str
     role: AgentRole
@@ -205,7 +206,8 @@ class OptimizationRequest(_message.Message):
     replay_patch: ArtifactRef
     revision_context_json: str
     behavior_context_json: str
-    def __init__(self, meta: _Optional[_Union[Metadata, _Mapping]] = ..., proposal_id: _Optional[str] = ..., role: _Optional[_Union[AgentRole, str]] = ..., manifest: _Optional[_Union[SubmissionManifest, _Mapping]] = ..., source: _Optional[_Union[SourceVersion, _Mapping]] = ..., compiler: _Optional[_Union[CompilerSettings, _Mapping]] = ..., replay_patch: _Optional[_Union[ArtifactRef, _Mapping]] = ..., revision_context_json: _Optional[str] = ..., behavior_context_json: _Optional[str] = ...) -> None: ...
+    baseline_profile_json: str
+    def __init__(self, meta: _Optional[_Union[Metadata, _Mapping]] = ..., proposal_id: _Optional[str] = ..., role: _Optional[_Union[AgentRole, str]] = ..., manifest: _Optional[_Union[SubmissionManifest, _Mapping]] = ..., source: _Optional[_Union[SourceVersion, _Mapping]] = ..., compiler: _Optional[_Union[CompilerSettings, _Mapping]] = ..., replay_patch: _Optional[_Union[ArtifactRef, _Mapping]] = ..., revision_context_json: _Optional[str] = ..., behavior_context_json: _Optional[str] = ..., baseline_profile_json: _Optional[str] = ...) -> None: ...
 
 class AgentProvenance(_message.Message):
     __slots__ = ("schema_version", "role", "service_id", "backend", "request_sha256", "response_sha256", "release")
@@ -476,18 +478,20 @@ class AgentIdentity(_message.Message):
     def __init__(self, role: _Optional[_Union[AgentRole, str]] = ..., service_id: _Optional[str] = ..., backend: _Optional[str] = ..., release: _Optional[str] = ...) -> None: ...
 
 class PackageUploadHeader(_message.Message):
-    __slots__ = ("meta", "package", "target", "strictness_policy", "custom_policy_json")
+    __slots__ = ("meta", "package", "target", "strictness_policy", "custom_policy_json", "website_task")
     META_FIELD_NUMBER: _ClassVar[int]
     PACKAGE_FIELD_NUMBER: _ClassVar[int]
     TARGET_FIELD_NUMBER: _ClassVar[int]
     STRICTNESS_POLICY_FIELD_NUMBER: _ClassVar[int]
     CUSTOM_POLICY_JSON_FIELD_NUMBER: _ClassVar[int]
+    WEBSITE_TASK_FIELD_NUMBER: _ClassVar[int]
     meta: Metadata
     package: ArtifactRef
     target: str
     strictness_policy: str
     custom_policy_json: str
-    def __init__(self, meta: _Optional[_Union[Metadata, _Mapping]] = ..., package: _Optional[_Union[ArtifactRef, _Mapping]] = ..., target: _Optional[str] = ..., strictness_policy: _Optional[str] = ..., custom_policy_json: _Optional[str] = ...) -> None: ...
+    website_task: bool
+    def __init__(self, meta: _Optional[_Union[Metadata, _Mapping]] = ..., package: _Optional[_Union[ArtifactRef, _Mapping]] = ..., target: _Optional[str] = ..., strictness_policy: _Optional[str] = ..., custom_policy_json: _Optional[str] = ..., website_task: bool = ...) -> None: ...
 
 class PackageUploadFrame(_message.Message):
     __slots__ = ("header", "data")

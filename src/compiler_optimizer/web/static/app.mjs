@@ -89,7 +89,7 @@ function showTask(state) {
   $('task-status').setAttribute('data-state', state.task?.reason === 'user_stopped' ? 'cancelled' : state.task?.state || 'unknown');
   const stages = {queued: 'Waiting to start', baseline: 'Verifying the original program',
     analyzing: 'Analyzing what the original code does',
-    checking_workloads: 'Checking generated inputs against the original and freezing a holdout',
+    checking_workloads: 'Checking workloads and collecting baseline evidence',
     optimizing: 'Generating and evaluating candidates', compiling: 'Compiling code',
     collecting_candidates: 'Generating and evaluating candidates', completed: 'Finished',
     failed: 'Stopped', retry_wait: 'Waiting to retry'};

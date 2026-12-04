@@ -198,12 +198,21 @@ class AgentClient:
                 )
                 return response
         except grpc.RpcError as error:
-            receipt["error"] = error.code().name
-            if error.code() == grpc.StatusCode.FAILED_PRECONDITION and (
-                error.details() or ""
-            ).startswith("rule backend abstained:"):
-                raise TransformationAbstained(error.details()[:300]) from None
-            raise AgentUnavailable("agent RPC failed: " + error.code().name) from None
+            code = error.code()
+            receipt["error"] = code.name
+            message = "agent RPC failed: " + code.name
+            if code == grpc.StatusCode.FAILED_PRECONDITION:
+                detail = " ".join(
+                    "".join(
+                        c if c.isprintable() else " " for c in (error.details() or "")[:300]
+                    ).split()
+                )
+                if detail:
+                    receipt["error_details"] = detail
+                    if detail.startswith("rule backend abstained:"):
+                        raise TransformationAbstained(detail) from None
+                    message += ": " + detail
+            raise AgentUnavailable(message) from None
         except (ValueError, OSError) as error:
             receipt["error"] = type(error).__name__
             raise

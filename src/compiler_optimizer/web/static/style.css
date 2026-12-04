@@ -178,7 +178,8 @@ pre { max-height: 32rem; }
 .proposal-body > h5 { margin-top: 1.2rem; }
 .proposal-reviews { display: grid; gap: .6rem; }
 .proposal-review { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .5rem 1rem; padding: .8rem 1rem; border: 1px solid #dce5ed; border-radius: .4rem; font-size: .875rem; }
-.proposal-review > p { flex-basis: 100%; margin: 0; }
+.proposal-review > p, .proposal-review > ul { flex-basis: 100%; margin: 0; overflow-wrap: anywhere; }
+.proposal-review > ul { padding-inline-start: 1.25rem; }
 .review-verdict { font-weight: 650; color: #52697c; }
 .proposal-review[data-tone="positive"] .review-verdict { color: #185b41; }
 .proposal-review[data-tone="warning"] .review-verdict { color: #962e21; }

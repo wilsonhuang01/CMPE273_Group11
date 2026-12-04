@@ -348,9 +348,25 @@ export function renderResults(root, task) {
         const verdict = matches.length ? matches.map(check => humanize(check.outcome)).join(', ') :
           skipped ? 'Not run · skipped' : 'No decision recorded';
         const badge = node('span', verdict, row); badge.className = 'review-verdict';
-        row.setAttribute('data-tone', matches.some(check => ['rejected', 'failed'].includes(check.outcome)) ? 'warning' :
+        row.setAttribute('data-tone', matches.some(check => ['rejected', 'abstained', 'failed'].includes(check.outcome)) ? 'warning' :
           matches.length && matches.every(check => ['approved', 'passed'].includes(check.outcome)) ? 'positive' : 'neutral');
-        for (const check of matches) if (check.reason) node('p', humanize(check.reason), row);
+        for (const check of matches) {
+          if (check.reason) node('p', humanize(check.reason), row);
+          if (check.review_summary) node('p', check.review_summary, row);
+          const messages = [
+            ...(check.blocking_findings || []),
+            ...(check.review_findings || []).map(finding => `${capitalize(finding.severity)}: ${finding.message}`),
+          ];
+          if (messages.length) {
+            const findings = node('ul', undefined, row);
+            for (const message of messages) node('li', message, findings);
+          }
+          if (name === 'critic reviewer' && ['rejected', 'abstained'].includes(check.outcome) &&
+              !check.reason && !check.review_summary && !messages.length) {
+            node('p', check.outcome === 'abstained' ?
+              'No abstention details were recorded.' : 'No rejection details were recorded.', row);
+          }
+        }
       }
       if (!candidate.checks?.length) node('p', skipped ?
         'Checks were not run because this proposal was skipped before assessment.' : 'No check results recorded.', section).className = 'muted';
