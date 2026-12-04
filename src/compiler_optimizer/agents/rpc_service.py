@@ -18,7 +18,7 @@ from compiler_optimizer.agents.model import (
     ModelUnavailable,
     call_deadline,
 )
-from compiler_optimizer.agents.model_backends import model_backend
+from compiler_optimizer.agents.model_backends import ModelPatchBackend, model_backend
 from compiler_optimizer.agents.performance import PerformanceAgent
 from compiler_optimizer.agents.rpc_store import AgentStore
 from compiler_optimizer.agents.rules import (
@@ -26,6 +26,7 @@ from compiler_optimizer.agents.rules import (
     MemoryRuleBackend,
     PerformanceRuleBackend,
 )
+from compiler_optimizer.agents.snippet import infer_behavior
 from compiler_optimizer.shared.agent_roles import role_spec
 from compiler_optimizer.shared.agents_rpc import (
     MAX_AGENT_ARTIFACT_BYTES,
@@ -42,6 +43,7 @@ from compiler_optimizer.shared.contracts import validate_message
 from compiler_optimizer.shared.manifest import ContractError, require
 from compiler_optimizer.shared.measurement import measurement_work
 from compiler_optimizer.shared.reviews import review_context, review_operation, validate_review
+from compiler_optimizer.shared.snippet import MAX_SOURCE_BYTES
 from compiler_optimizer.shared.transfer import (
     TRANSFER_CHUNK_BYTES,
     validate_reference,
@@ -222,6 +224,51 @@ class AgentService(rpc.AgentServiceServicer):
             except BaseException as error:
                 self.store.finish(request.meta.task_id, key, error=type(error).__name__)
                 raise
+
+    def AnalyzeSnippet(self, request, context):
+        with agent_errors(context):
+            validate_message(request)
+            require(
+                self.role == pb.PERFORMANCE and request.manifest.language == "c17",
+                "snippet analysis requires the Performance service and a C17 baseline",
+            )
+            require(
+                request.source.bundle.size_bytes <= 2 * MAX_SOURCE_BYTES,
+                "snippet source bundle is too large",
+            )
+
+            def analyze():
+                record = {
+                    "schema_version": 1,
+                    "source_sha256": request.source.bundle.sha256,
+                    "status": "model_disabled",
+                }
+                if isinstance(self.backend, ModelPatchBackend):
+                    data = self.store.get(request.meta.task_id, request.source.bundle)
+                    sources = unbundle(data)
+                    require(
+                        sum(map(len, sources.values())) <= MAX_SOURCE_BYTES,
+                        "snippet source is too large",
+                    )
+                    behavior, design = infer_behavior(
+                        sources,
+                        {
+                            "linked": True,
+                            "target": request.compiler.target,
+                            "version": request.compiler.version,
+                            "flags": list(request.compiler.flags),
+                        },
+                        self.backend.client,
+                        request.meta.task_id,
+                        design_workloads=True,
+                    )
+                    record.update(inferred_behavior=behavior, workload_design=design)
+                    record["status"] = "completed"
+                return pb.AgentAssessment(record_json=canonical(record).decode())
+
+            return self._operate(
+                "analyze-snippet", request, context, "baseline", pb.AgentAssessment, analyze
+            )
 
     def GenerateProposal(self, request, context):
         with agent_errors(context):

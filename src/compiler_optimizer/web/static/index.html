@@ -94,8 +94,8 @@
               <dl class="policy-criteria">
                 <dt>Maximum measurement variability</dt><dd>10%</dd>
                 <dt>Minimum gain in the agent’s objective</dt><dd>Greater than 10%</dd>
-                <dt>Maximum memory regression</dt><dd>2%</dd>
-                <dt>Maximum runtime regression for memory-focused proposals</dt><dd>2%</dd>
+                <dt>Maximum memory regression</dt><dd>10%</dd>
+                <dt>Maximum runtime regression for memory-focused proposals</dt><dd>5%</dd>
                 <dt>Minimum median runtime of each program</dt><dd>0.5 ms</dd>
                 <dt>Significance level before comparison adjustments</dt><dd>2.5%</dd>
                 <dt>Minimum combined weighted gain</dt><dd>Greater than 2%</dd>
@@ -107,8 +107,8 @@
               <dl class="policy-criteria">
                 <dt>Maximum measurement variability</dt><dd>15%</dd>
                 <dt>Minimum gain in the agent’s objective</dt><dd>Greater than 5%</dd>
-                <dt>Maximum memory regression</dt><dd>5%</dd>
-                <dt>Maximum runtime regression for memory-focused proposals</dt><dd>5%</dd>
+                <dt>Maximum memory regression</dt><dd>20%</dd>
+                <dt>Maximum runtime regression for memory-focused proposals</dt><dd>10%</dd>
                 <dt>Minimum median runtime of each program</dt><dd>0.5 ms</dd>
                 <dt>Significance level before comparison adjustments</dt><dd>5%</dd>
                 <dt>Minimum combined weighted gain</dt><dd>Greater than 1%</dd>
@@ -120,8 +120,8 @@
               <dl class="policy-criteria">
                 <dt>Maximum measurement variability</dt><dd>30%</dd>
                 <dt>Minimum gain in the agent’s objective</dt><dd>Greater than 3%</dd>
-                <dt>Maximum memory regression</dt><dd>10%</dd>
-                <dt>Maximum runtime regression for memory-focused proposals</dt><dd>10%</dd>
+                <dt>Maximum memory regression</dt><dd>30%</dd>
+                <dt>Maximum runtime regression for memory-focused proposals</dt><dd>15%</dd>
                 <dt>Minimum median runtime of each program</dt><dd>0.5 ms</dd>
                 <dt>Significance level before comparison adjustments</dt><dd>10%</dd>
                 <dt>Minimum combined weighted gain</dt><dd>Greater than 0.5%</dd>
@@ -140,10 +140,10 @@
                 <input id="custom-minimum_gain_percent" type="text" inputmode="decimal" maxlength="16" value="5" required aria-describedby="range-minimum_gain_percent custom-policy-error" autocomplete="off" spellcheck="false">
                 <small id="range-minimum_gain_percent" class="muted">Allowed range: 0.01–99.</small>
                 <label for="custom-memory_regression_percent">Maximum memory regression (%)</label>
-                <input id="custom-memory_regression_percent" type="text" inputmode="decimal" maxlength="16" value="5" required aria-describedby="range-memory_regression_percent custom-policy-error" autocomplete="off" spellcheck="false">
+                <input id="custom-memory_regression_percent" type="text" inputmode="decimal" maxlength="16" value="20" required aria-describedby="range-memory_regression_percent custom-policy-error" autocomplete="off" spellcheck="false">
                 <small id="range-memory_regression_percent" class="muted">Allowed range: 0–100.</small>
                 <label for="custom-runtime_regression_percent">Maximum runtime regression for memory-focused proposals (%)</label>
-                <input id="custom-runtime_regression_percent" type="text" inputmode="decimal" maxlength="16" value="5" required aria-describedby="range-runtime_regression_percent custom-policy-error" autocomplete="off" spellcheck="false">
+                <input id="custom-runtime_regression_percent" type="text" inputmode="decimal" maxlength="16" value="10" required aria-describedby="range-runtime_regression_percent custom-policy-error" autocomplete="off" spellcheck="false">
                 <small id="range-runtime_regression_percent" class="muted">Allowed range: 0–100.</small>
                 <label for="custom-minimum_runtime_ms">Minimum median runtime of each program (ms)</label>
                 <input id="custom-minimum_runtime_ms" type="text" inputmode="decimal" maxlength="16" value="0.5" required aria-describedby="range-minimum_runtime_ms custom-policy-error" autocomplete="off" spellcheck="false">

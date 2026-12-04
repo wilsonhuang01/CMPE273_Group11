@@ -486,12 +486,20 @@ def test_submission_dispatcher_uses_frozen_rpc_mode_and_preserves_acceptance(
     assert owner.run_once()
     assert repo.get_task(task)["status"] == "completed"
     calls = repo.list_agent_rpc_calls(task)
-    assert calls
+    assert calls[0]["operation_id"] == "analyze-snippet"
+    assert repo.snippet_analysis(task)["status"] == (
+        "model_disabled" if available else "unavailable"
+    )
+    candidate_calls = calls[1:]
     if available:
-        assert len(calls) == 4 and all(c["status"] == "completed" for c in calls)
+        assert calls[0]["status"] == "completed"
+        assert len(candidate_calls) == 4 and all(
+            c["status"] == "completed" for c in candidate_calls
+        )
         assert repo.selection_report(task)[1]["status"] == "selected"
     else:
-        assert [c["status"] for c in calls] == ["failed"]
+        assert calls[0]["status"] == "failed"
+        assert [c["status"] for c in candidate_calls] == ["failed"]
         assert not repo.list_benchmarks(task)
         assert repo.selection_report(task)[1]["status"] == "retained_baseline"
 

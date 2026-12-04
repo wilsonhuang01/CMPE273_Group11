@@ -9,6 +9,12 @@ from statistics import median
 from compiler_optimizer.shared.manifest import require
 
 MAX_INVOCATIONS = 4096
+
+
+def benchmark_test_ids(job):
+    return list(job.generated_benchmark_test_ids or job.manifest.benchmark_test_ids)
+
+
 ENVIRONMENT_KEYS = (
     "engine_id",
     "boot_id",

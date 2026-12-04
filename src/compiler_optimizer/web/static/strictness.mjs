@@ -2,8 +2,8 @@
 export const CUSTOM_FIELDS = {
   variability_percent: {label: 'Maximum measurement variability (%)', min: 0, max: 100, initial: 15},
   minimum_gain_percent: {label: "Minimum gain in the agent's objective (%)", min: .01, max: 99, initial: 5},
-  memory_regression_percent: {label: 'Maximum memory regression (%)', min: 0, max: 100, initial: 5},
-  runtime_regression_percent: {label: 'Maximum runtime regression for memory-focused proposals (%)', min: 0, max: 100, initial: 5},
+  memory_regression_percent: {label: 'Maximum memory regression (%)', min: 0, max: 100, initial: 20},
+  runtime_regression_percent: {label: 'Maximum runtime regression for memory-focused proposals (%)', min: 0, max: 100, initial: 10},
   minimum_runtime_ms: {label: 'Minimum median runtime of each program (ms)', min: .001, max: 10000, initial: .5},
   significance_percent: {label: 'Significance level before comparison adjustments (%)', min: .0001, max: 10, initial: 5},
   weighted_gain_percent: {label: 'Minimum combined weighted gain (%)', min: 0, max: 99, initial: 1},

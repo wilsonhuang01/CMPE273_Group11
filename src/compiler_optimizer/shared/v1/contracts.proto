@@ -92,6 +92,8 @@ message OptimizationRequest {
   optional ArtifactRef replay_patch = 7;
   // Coordinator-bound criticism for a baseline-rebased revision; untrusted data only.
   optional string revision_context_json = 8;
+  // Bounded, advisory source analysis bound to this task's baseline.
+  optional string behavior_context_json = 9;
 }
 
 message AgentProvenance {
@@ -149,6 +151,7 @@ message VerificationJob {
   optional ArtifactRef verification_plan = 11;
   optional ArtifactRef verification_inputs = 12;
   optional IRPassProposal ir = 13;
+  repeated string generated_benchmark_test_ids = 14;
 }
 
 enum WorkerState {
@@ -287,6 +290,7 @@ message AgentIdentity {
   string release = 4;
 }
 service AgentService {
+  rpc AnalyzeSnippet(Submission) returns (AgentAssessment);
   rpc GenerateProposal(OptimizationRequest) returns (Proposal);
   rpc Review(AgentAssessmentRequest) returns (AgentAssessment);
   rpc PlanBenchmark(AgentAssessmentRequest) returns (AgentAssessment);

@@ -144,3 +144,38 @@ them, use `MODEL_PROVIDER=replay` with `MODEL_REPLAY_DIRECTORY` pointing to the 
 directory and the same `MODEL_ID`. Generation prompts contain no task or proposal IDs, and
 review evidence drops task, proposal and job IDs, so identical source and evidence
 usually replay across tasks.
+
+## Analyze a C17 snippet
+
+New website and other automatic RPC runs analyze eligible C17 sources after
+linking the original and before running its baseline tests. The Performance
+service uses its configured model to infer behavior. The workflow records the
+report as a task artifact and passes it to each proposal generator as advisory
+context. A resumed task reuses the report. With a deterministic Performance
+service or an unavailable model, the task continues through the baseline and
+candidate gates without the behavior context. This step supports up to 32 KiB
+of total source. Existing website package and fixture requirements still apply.
+
+With the configured model and a locally built native compiler image, pass a
+source file or pipe source on standard input for a standalone report:
+
+```sh
+./project analyze-snippet examples/sum-array-slow/main.c
+cat snippet.c | ./project analyze-snippet -
+```
+
+The command loads `.env` like the other project commands. It uses the existing
+Docker compiler sandbox to check whether the source links on its own. If the
+compile exits unsuccessfully, a second compile adds a trusted stub `main` to
+probe whether the source can link as part of a program. Neither binary runs.
+
+The JSON report records compiler observations and an inferred behavior contract
+with the entry point, inputs, outputs, side effects, bounds, and missing context.
+`ready_for_test_design` identifies a linked standalone program with a plausible
+contract. `needs_harness` identifies a function whose returned values and
+caller-visible changes need a harness. `needs_context` records unresolved
+assumptions or a failed build. Behavioral claims are hypotheses for later testing.
+
+The model receives the source and bounded diagnostics. Calls and replies are
+journaled under `var/snippet-analysis` by default. Use `--state` for a different
+private directory or `--image` to select a locally built toolchain image.

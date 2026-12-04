@@ -3,7 +3,7 @@
 from uuid import NAMESPACE_URL, uuid5
 
 from compiler_optimizer.shared.agent_roles import role_spec
-from compiler_optimizer.shared.benchmarking import MAX_INVOCATIONS
+from compiler_optimizer.shared.benchmarking import MAX_INVOCATIONS, benchmark_test_ids
 from compiler_optimizer.shared.manifest import require
 
 
@@ -13,7 +13,8 @@ def measurement_work(submission, proposal, job, result, correctness, plan, plan_
         plan.objective == role_spec(proposal.role).objective,
         "measurement objective does not match generator role",
     )
-    count = 2 * (plan.warmups + plan.repetitions) * len(job.manifest.benchmark_test_ids)
+    test_ids = benchmark_test_ids(job)
+    count = 2 * (plan.warmups + plan.repetitions) * len(test_ids)
     require(0 < count <= MAX_INVOCATIONS, "measurement work exceeds invocation budget")
     work_id = str(
         uuid5(
@@ -35,7 +36,7 @@ def measurement_work(submission, proposal, job, result, correctness, plan, plan_
         "compiler_image": job.compiler.image_digest,
         "plan": {"key": plan_ref.key, "sha256": plan_ref.sha256, "size_bytes": plan_ref.size_bytes},
         "objective": plan.objective,
-        "test_ids": list(job.manifest.benchmark_test_ids),
+        "test_ids": test_ids,
         "binaries": {
             role: next(
                 check["binary_sha256"]

@@ -19,6 +19,8 @@ from compiler_optimizer.shared.manifest import ContractError
 from compiler_optimizer.shared.selection import SelectionPolicy
 from compiler_optimizer.shared.v1 import contracts_pb2 as pb
 from compiler_optimizer.storage import Repository
+from compiler_optimizer.workers.verification_plan import VerificationPlan
+from compiler_optimizer.workers.workloads import freeze_workloads
 
 HOLDOUT = ({"stdin": "7\n1 2 3 4 5 6 7\n", "args": []},)
 
@@ -124,6 +126,78 @@ def test_passing_proposal_is_not_revised_based_on_measurements(cohort):
     assert report["status"] == "selected"
     assert backend.generate.call_count == 1
     assert len(repo.list_benchmarks(task)) == 1
+
+
+@pytest.mark.parametrize("break_holdout", [False, True])
+def test_frozen_behavior_uses_generated_benchmark_and_private_holdout(cohort, break_holdout):
+    repo, runner, task, broker, _ = cohort
+    package = runner.original
+    execute = runner.execute
+
+    def run(binary, case, executable, **options):
+        result = execute(binary, case, executable, **options)
+        if executable.files[case.stdin] == b"-1\n":
+            result.returncode, result.failure, result.stderr = 1, "nonzero_exit", b"bad count"
+        if break_holdout and case.id == "inferred-5" and runner.kinds[binary] != "baseline":
+            result.stdout = b"bad holdout"
+        return result
+
+    runner.execute = run
+    design = [
+        {"kind": kind, "shape": kind, "args": [], "input": stdin}
+        for kind, stdin in (
+            ("ordinary", "2\n11 -17\n"),
+            ("boundary", "1\n-1000\n"),
+            ("error", "-1\n"),
+            ("benchmark", {"length": 24, "low": -50, "high": 50, "order": "descending"}),
+            ("holdout", "3\n435 33 8\n"),
+        )
+    ]
+    plan = freeze_workloads(
+        package,
+        VerificationPlan(),
+        runner,
+        {"inferred_behavior": {"kind": "program"}, "workload_design": design},
+        runner.compile(package).binary,
+    )
+    assert [case["kind"] for case in plan.workloads] == [case["kind"] for case in design]
+    assert plan.workloads[2]["reference"]["exit_code"] == 1
+    repo.record_snippet_analysis(
+        task,
+        {
+            "source_sha256": repo.get_task(task)["submission"].source.bundle.sha256,
+            "inferred_behavior": {
+                "kind": "program",
+                "entry_point": "main",
+                "summary": "Sum counted integers.",
+                "inputs": [],
+                "outputs": [],
+                "bounds": [],
+                "side_effects": [],
+                "missing_context": [],
+            },
+            "workload_design": design,
+        },
+    )
+    backend = Mock(wraps=ExamplePerformanceBackend())
+    coordinator = DebateCoordinator(
+        repo,
+        runner,
+        broker,
+        backends={"performance": backend},
+        debate_policy=DebatePolicy(max_rounds=1, search_mode="until_improvement"),
+    )
+    report = coordinator.run(task, agents=["performance"], verification_plan=plan)
+    assert report["status"] == ("retained_baseline" if break_holdout else "selected")
+    request = backend.generate.call_args.args[0]
+    context = json.loads(request.behavior_context_json)
+    assert context["measured_workloads"] == [
+        "inferred-4: 24 integers, descending, values in [-50, 50]"
+    ]
+    assert "435" not in request.behavior_context_json
+    assert set(report["candidates"][0]["statistics"]["cases"]) == {"inferred-4"}
+    heldout = json.loads(repo.artifacts.get(pb.ArtifactRef(**report["debate"]["heldout"])))
+    assert heldout["cases"] == [{"id": "inferred-5", "passed": not break_holdout}]
 
 
 @pytest.mark.parametrize("search_mode", ["revision", "until_improvement"])

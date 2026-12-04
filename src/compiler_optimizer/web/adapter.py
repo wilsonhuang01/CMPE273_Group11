@@ -637,7 +637,16 @@ class Adapter:
             "state": state,
             "stage": result.stage
             if result.stage
-            in {"queued", "baseline", "optimizing", "collecting_candidates", "completed", "failed"}
+            in {
+                "queued",
+                "baseline",
+                "analyzing",
+                "checking_workloads",
+                "optimizing",
+                "collecting_candidates",
+                "completed",
+                "failed",
+            }
             else None,
             "reason": (reason or "task_failed") if state in {"failed", "rejected"} else reason,
             **activity,

@@ -50,10 +50,28 @@ test('proposal measurements show variability, median memory and applicable memor
   assert.match(text(), /Runtime variability \(MAD \/ median\)/);
   assert.match(text(), /13.8 %/);
   assert.match(text(), /Median memory \(RSS\)/);
-  assert.match(text(), /Runtime variability exceeds the allowed limit/);
+  assert.match(text(), /Workload failed — runtime variability exceeded the limit/);
   assert.match(text(), /One-sided lower bound: -2%/);
   assert.match(text(), /Largest memory variability.*2%/);
   assert.match(text(), /upper bound on runtime regression: 3%/);
+});
+
+test('workload headings distinguish a passing workload from the candidate-wide memory failure', () => {
+  const {root, text} = documentDouble();
+  renderResults(root, {task_id: ID, state: 'completed', result: {candidates: [{
+    proposal_id: ID, state: 'excluded', reasons: ['benchmark_not_qualified'],
+    measurements: [
+      {workload: 'large-duplicates', performance_qualified: false,
+        benchmark_details: {workload_passed: true, reasons: []}},
+      {workload: 'large-mixed', performance_qualified: false,
+        benchmark_details: {workload_passed: false, reasons: ['memory_regression'],
+          maximum_memory_regression: .05}},
+    ],
+  }]}});
+  assert.match(text(), /Benchmark requirements failed on large-mixed \(peak or median RSS exceeded the 5% increase limit\)/);
+  assert.match(text(), /Workload: large-duplicates\n[^\n]+\nWorkload passed\. Candidate failed benchmark requirements elsewhere\./);
+  assert.match(text(), /Workload: large-mixed\n[^\n]+\nWorkload failed — peak or median RSS exceeded the 5% increase limit\./);
+  assert.doesNotMatch(text(), /No reliable improvement demonstrated/);
 });
 
 test('run details display the saved acceptance policy and numeric thresholds', () => {
@@ -185,8 +203,9 @@ test('source, reason and candidate evidence render as text with unavailable metr
           execution_mode: 'native', runtime: null, peak_memory: null}]}]}});
   const output = text();
   assert.ok(output.includes('Original retained'));
+  assert.match(output, /Agent backend: No identity recorded for this run/);
   assert.ok(output.includes('Your original code is the result of this run.'));
-  assert.ok(output.includes('No reliable improvement demonstrated'));
+  assert.ok(output.includes('Candidate failed benchmark requirements. Workload result unavailable.'));
   assert.ok(output.includes('uncertainty: Unavailable'));
   assert.ok(output.includes('Selected source matches the original.'));
   assert.ok(output.includes(code));
@@ -220,7 +239,16 @@ test('active tasks show backend receipts and recovery attempts safely', () => {
   assert.match(text(), /Time taken: Unavailable/);
   assert.match(text(), /Attempt 2: lease expired/);
   assert.match(text(), /Worker: Unavailable/);
+  assert.match(text(), /Backend identity: Not recorded/);
   assert.match(text(), /Results and downloads become available/);
+});
+
+test('agent backend details distinguish pending identity from an unclassified identity', () => {
+  const {root, text} = documentDouble();
+  renderResults(root, {state: 'running', backend: 'unavailable'});
+  assert.match(text(), /Agent backend: No identity recorded yet/);
+  renderResults(root, {state: 'completed', backend: 'unavailable', backend_identity: 'custom-v1'});
+  assert.match(text(), /Agent backend: Unclassified \(custom-v1\)/);
 });
 
 test('source selector renders rejected code as text and explains missing previews', () => {

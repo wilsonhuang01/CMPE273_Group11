@@ -312,7 +312,7 @@ test('every bundled example can be submitted and restored from browser storage',
 
 test('webpage lists every catalog example and previews the selected source', async () => {
   const catalog = ['sum-array', 'dot-product', 'array-stats', 'matrix-multiply', 'prefix-sum', 'histogram', 'insertion-sort', 'linear-search', 'convolution', 'sum-array-slow', 'prefix-sum-slow', 'distinct-count-slow', 'inversion-count-slow'].map(id => ({
-    ...example, id, label: id, description: `Description for ${id}`,
+    ...example, id, label: id, backend: 'unavailable', description: `Description for ${id}`,
     sources: [{name: 'main.c', text: `/* ${id} */`}],
   }));
   await startup('/', async ({nodes}) => {
@@ -321,8 +321,10 @@ test('webpage lists every catalog example and previews the selected source', asy
     for (const item of catalog) {
       select.value = item.id;
       await select.events.get('change')();
+      assert.equal(nodes.get('backend').textContent, 'Reported when agent activity is recorded');
+      assert.equal(nodes.get('run').disabled, false);
       assert.equal(nodes.get('description').textContent, item.description);
       assert.equal(nodes.get('sources').children[1].children[0].textContent, item.sources[0].text);
     }
-  }, undefined, catalog);
+  }, undefined, catalog, false);
 });

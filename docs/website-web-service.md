@@ -445,16 +445,17 @@ request identity and carried through the upload RPC into the coordinator's froze
 execution configuration. Retries cannot change it; choose New run to use another
 preset. Existing runs retain their recorded policy.
 
-- Strict: runtime variability at most 10%, runtime gain above 10%, regression
-  allowance 2%, minimum median runtime 0.5 ms, significance level 2.5%, and minimum
-  weighted gain 2%.
-- Balanced: variability 15%, runtime gain above 5%, regression allowance 5%,
-  minimum runtime 0.5 ms, significance level 5%, and minimum weighted gain 1%.
-- Relaxed: variability 30%, runtime gain above 3%, regression allowance 10%,
-  minimum runtime 0.5 ms, significance level 10%, and minimum weighted gain 0.5%.
+- Strict allows up to 10% memory regression and 5% runtime regression for
+  memory-focused proposals. It requires variability at most 10%, gain above 10%,
+  median runtime of at least 0.5 ms, significance level 2.5%, and minimum weighted gain 2%.
+- Balanced allows up to 20% memory regression and 10% runtime regression for
+  memory-focused proposals. It requires variability at most 15%, gain above 5%,
+  median runtime of at least 0.5 ms, significance level 5%, and minimum weighted gain 1%.
+- Relaxed allows up to 30% memory regression and 15% runtime regression for
+  memory-focused proposals. It requires variability at most 30%, gain above 3%,
+  median runtime of at least 0.5 ms, significance level 10%, and minimum weighted gain 0.5%.
 
-Regression allowances govern memory for runtime proposals and additionally runtime
-for memory-focused proposals. Significance levels are adjusted for workload and
+Significance levels are adjusted for workload and
 candidate comparisons. Relaxed accepts weaker statistical evidence; it does not
 ensure a candidate will be selected. Every selected workload must still pass.
 Correctness tests, sanitizers, required reviews, native execution, artifact integrity,
@@ -476,7 +477,8 @@ Custom uses `strictness_criteria` in HTTP requests, with all seven numeric field
 `weighted_gain_percent` (0–99). Percent fields use percentage units, not fractions.
 The three presets all use a 0.5 ms minimum; Custom can set its own bounded value.
 
-Custom text boxes accept plain decimals with up to six decimal places and at most
+The Custom form starts with Balanced's values. Its text boxes accept plain decimals
+with up to six decimal places and at most
 16 characters. The browser trims surrounding whitespace and converts values into
 numbers before saving the request. It rejects blanks, expressions, exponents,
 commas, units, markup, non-finite values, and values outside the displayed bounds.

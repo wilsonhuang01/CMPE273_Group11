@@ -11,7 +11,7 @@ export function newestActivity(records) {
 export const humanize = value => typeof value === 'string' ? value.replaceAll('_', ' ') : unavailable;
 const capitalize = value => humanize(value).replace(/^./, letter => letter.toUpperCase());
 export const reasonText = value => ({
-  benchmark_not_qualified: 'Benchmarks did not demonstrate a reliable improvement.',
+  benchmark_not_qualified: 'The candidate did not meet the benchmark requirements.',
   no_reliable_improvement: 'No candidate demonstrated a reliable improvement.',
   no_reliable_weighted_gain: 'The combined runtime and memory improvement was not reliable.',
   generation_failed: 'The agent could not produce a valid code change.',
@@ -55,6 +55,32 @@ export function metricText(metric, role) {
   const value = metric?.[role];
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ?
       `${value.toLocaleString(undefined, {maximumFractionDigits: metric.unit === '%' ? 3 : 6})} ${metric.unit}` : unavailable;
+}
+const percent = value => Number.isFinite(value) ? `${Number((value * 100).toFixed(3))}%` : unavailable;
+function benchmarkReasons(stats) {
+  const reasons = {
+    unstable_runtime: 'runtime variability exceeded the limit',
+    unstable_memory: 'memory variability exceeded the limit',
+    samples_too_short: 'median runtime was below the measurement minimum',
+    memory_regression: Number.isFinite(stats.maximum_memory_regression) ?
+      `peak or median RSS exceeded the ${percent(stats.maximum_memory_regression)} increase limit` :
+      'peak or median RSS exceeded the allowed increase',
+    runtime_regression: 'runtime exceeded the allowed regression for a memory-focused proposal',
+    no_reliable_improvement: 'paired measurements did not establish the required improvement',
+    environment_changed: 'the measurement environment changed',
+    emulated_worker: 'qualification requires native execution',
+  };
+  return (stats.reasons || []).map(reason => reasons[reason] || humanize(reason));
+}
+function proposalReason(candidate, reason) {
+  if (reason !== 'benchmark_not_qualified') return reasonText(reason);
+  const failures = (candidate.measurements || []).filter(item => item.benchmark_details?.workload_passed === false);
+  if (!failures.length) return reasonText(reason);
+  const issues = failures.map(item => {
+    const reasons = benchmarkReasons(item.benchmark_details);
+    return reasons.length ? `${item.workload} (${reasons.join(', ')})` : item.workload;
+  });
+  return `Benchmark requirements failed on ${issues.join('; ')}.`;
 }
 export function decision(task) {
   if (task?.reason === 'user_stopped') return 'Task cancelled';
@@ -101,10 +127,22 @@ export function renderResults(root, task) {
     parent.setAttribute('aria-label', `Workload: ${measurement.workload}`);
     const workloadHeading = node('div', undefined, parent); workloadHeading.className = 'benchmark-workload-heading';
     node('h5', `Workload: ${measurement.workload}`, workloadHeading);
+    if (measurement.workload_shape) node('p', measurement.workload_shape, workloadHeading);
     node('p', `Target: ${measurement.target || unavailable} · Execution: ${humanize(measurement.execution_mode)}`, workloadHeading);
-    const qualification = measurement.performance_qualified === true ? 'Meets the benchmark requirements' :
-      measurement.performance_qualified === false ? 'No reliable improvement demonstrated' : 'Not recorded';
-    node('p', `Benchmark result: ${qualification}`, workloadHeading).className = 'benchmark-workload-result';
+    const stats = measurement.benchmark_details;
+    const reasons = stats ? benchmarkReasons(stats) : [];
+    let qualification = 'Workload result unavailable';
+    if (stats?.workload_passed === true) {
+      qualification = measurement.performance_qualified === false ?
+        'Workload passed. Candidate failed benchmark requirements elsewhere.' : 'Workload passed';
+    } else if (stats?.workload_passed === false) {
+      qualification = reasons.length ? `Workload failed — ${reasons.join('; ')}.` : 'Workload failed';
+    } else if (measurement.performance_qualified === true) {
+      qualification = 'Candidate met benchmark requirements';
+    } else if (measurement.performance_qualified === false) {
+      qualification = 'Candidate failed benchmark requirements. Workload result unavailable.';
+    }
+    node('p', qualification, workloadHeading).className = 'benchmark-workload-result';
     const wrap = node('div', undefined, parent); wrap.className = 'measurement-scroll'; wrap.tabIndex = 0;
     wrap.setAttribute('aria-label', 'Original and candidate measurements');
     const table = node('table', undefined, wrap);
@@ -122,24 +160,9 @@ export function renderResults(root, task) {
       node('td', measurement[key]?.repetitions ? String(measurement[key].repetitions) : unavailable, row);
       if (['runtime', 'peak_memory'].includes(key)) node('p', `${name} uncertainty: ${measurement[key]?.uncertainty || unavailable}`, parent);
     }
-    const stats = measurement.benchmark_details;
     if (stats) {
-      const percent = value => typeof value === 'number' && Number.isFinite(value) ? `${Number((value * 100).toFixed(3))}%` : unavailable;
       const scalar = value => typeof value === 'number' && Number.isFinite(value) ? value.toPrecision(4) : unavailable;
       const objective = stats.objective === 'memory' ? 'memory' : 'runtime';
-      if (typeof stats.workload_passed === 'boolean') node('p', stats.workload_passed ?
-        'Workload checks passed. Candidate qualification still requires every workload to pass.' : 'This workload did not meet the benchmark requirements.', parent);
-      const reasons = {
-        unstable_runtime: 'Runtime variability exceeds the allowed limit.',
-        unstable_memory: 'Memory variability exceeds the allowed limit.',
-        samples_too_short: 'The median runtime is below the measurement minimum.',
-        memory_regression: 'Memory usage exceeds the allowed regression.',
-        runtime_regression: 'Runtime exceeds the memory-focused proposal’s regression allowance.',
-        no_reliable_improvement: 'Paired measurements do not establish the required improvement.',
-        environment_changed: 'The measurement environment changed during the benchmark.',
-        emulated_worker: 'Performance qualification requires native execution.',
-      };
-      for (const reason of stats.reasons || []) node('p', reasons[reason] || humanize(reason), parent);
       const details = node('details', undefined, parent);
       node('summary', 'Gain, variability limits and statistical evidence', details);
       node('p', `Median paired ${objective} gain: ${percent(stats.median_relative_gain)}. One-sided lower bound: ${percent(stats.median_gain_lower_bound)}. Required gain: greater than ${percent(stats.minimum_relative_improvement)}.`, details);
@@ -173,7 +196,12 @@ export function renderResults(root, task) {
   const diagnostics = doc.createElement('div'); diagnostics.className = 'run-diagnostics';
   const backend = doc.createElement('details');
   node('summary', 'Backend details', backend);
-  node('p', `Backend: ${humanize(task?.backend)}${task?.backend_identity ? ` (${task.backend_identity})` : ''}`, backend);
+  let backendLabel = task?.backend ? humanize(task.backend) : 'unavailable';
+  if (backendLabel === 'unavailable') {
+    if (task?.backend_identity) backendLabel = 'Unclassified';
+    else backendLabel = terminal ? 'No identity recorded for this run' : 'No identity recorded yet';
+  }
+  node('p', `Agent backend: ${backendLabel}${task?.backend_identity ? ` (${task.backend_identity})` : ''}`, backend);
   node('p', 'Backend identity is recorded per agent operation. Some checks run without calling a model.', backend);
   const activity = node('details', undefined, diagnostics); activity.className = 'agent-activity'; activity.open = activityOpen;
   node('summary', 'Agent activity', activity);
@@ -208,7 +236,7 @@ export function renderResults(root, task) {
       node('p', `Time taken: ${Number.isFinite(agent.duration_ms) && agent.duration_ms >= 0 ? `${(agent.duration_ms / 1000).toLocaleString(undefined, {maximumFractionDigits: 3})} s` : unavailable}`, item);
       const meta = node('details', undefined, item);
       node('summary', 'Operation details', meta);
-      node('p', `Backend: ${agent.backend_identity || unavailable}`, meta).className = 'identity';
+      node('p', `Backend identity: ${agent.backend_identity || 'Not recorded'}`, meta).className = 'identity';
       node('p', `Operation: ${agent.operation_id}`, meta).className = 'identity';
     }
   }
@@ -278,7 +306,7 @@ export function renderResults(root, task) {
       const heading = node('span', undefined, summary); heading.className = 'proposal-heading';
       node('span', title, heading).className = 'proposal-title';
       node('span', status, heading).className = `proposal-status ${tone}`;
-      const explanation = candidate.reasons?.length ? candidate.reasons.map(reasonText).join(' ') :
+      const explanation = candidate.reasons?.length ? candidate.reasons.map(reason => proposalReason(candidate, reason)).join(' ') :
         candidate.state === 'selected' ? 'This proposal is the result code for this run.' :
         candidate.state === 'eligible' ? 'Passed the eligibility gates. Final selection compares the eligible proposals.' :
         'No selection issues recorded.';
@@ -346,7 +374,7 @@ export function renderResults(root, task) {
           const action = agent.operation_id === candidate.proposal_id ? 'Code generation' :
             `${capitalize(agent.role)} agent`;
           const item = node('li', `${action}: ${capitalize(agent.status)}${agent.error ? ` · ${humanize(agent.error)}` : ''}`, list);
-          node('p', `Backend: ${agent.backend_identity || unavailable}`, item).className = 'identity';
+          node('p', `Backend identity: ${agent.backend_identity || 'Not recorded'}`, item).className = 'identity';
           for (const [key, name] of [['started_at_ms', 'Started'], ['finished_at_ms', 'Finished']]) {
             node('p', `${name}: ${Number.isFinite(agent[key]) ? new Date(agent[key]).toLocaleString() : unavailable}`, item);
           }

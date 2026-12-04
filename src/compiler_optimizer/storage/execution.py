@@ -194,13 +194,37 @@ class ExecutionStorage:
         return True
 
     def checkpoint_execution(self, task_id, stage):
-        if stage not in {"baseline", "optimizing", "compiling"}:
+        if stage not in {"baseline", "optimizing", "compiling", "analyzing", "checking_workloads"}:
             raise ValueError("invalid execution checkpoint")
         with self._transaction() as db:
             db.execute(
                 "UPDATE submission_executions SET stage=? WHERE task_id=? AND finished=0",
                 (stage, task_id),
             )
+
+    def snippet_analysis(self, task_id):
+        with self._transaction(write=False) as db:
+            row = db.execute(
+                "SELECT key FROM task_artifacts WHERE task_id=? AND kind='snippet-analysis'",
+                (task_id,),
+            ).fetchone()
+            if row is None:
+                return None
+            return json.loads(self.artifacts.get(self._ref(db, row[0])))
+
+    def record_snippet_analysis(self, task_id, record):
+        ref = self.artifacts.put(json.dumps(record, sort_keys=True, allow_nan=False).encode())
+        with self._transaction() as db:
+            task = self._task(db, task_id, running=True)
+            if record["source_sha256"] != self._submission(task).source.bundle.sha256:
+                raise StateError("snippet analysis differs from baseline source")
+            prior = db.execute(
+                "SELECT key FROM task_artifacts WHERE task_id=? AND kind='snippet-analysis'",
+                (task_id,),
+            ).fetchone()
+            if prior is not None and prior[0] != ref.key:
+                raise StateError("snippet analysis is frozen")
+            self._artifact(db, task_id, ref, "snippet-analysis")
 
     def finish_execution(self, task_id, *, error_code=None, retry=False):
         with self._transaction() as db:

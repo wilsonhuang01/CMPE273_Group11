@@ -15,6 +15,7 @@ from compiler_optimizer.shared.agent_roles import role_spec
 from compiler_optimizer.shared.manifest import ContractError, require
 from compiler_optimizer.shared.patches import apply_patch
 from compiler_optimizer.shared.reviews import validate_review
+from compiler_optimizer.shared.snippet import parse_behavior
 from compiler_optimizer.shared.v1 import contracts_pb2 as pb
 
 MAX_EVIDENCE_PROMPT_BYTES = 48 * 1024
@@ -53,6 +54,8 @@ Rules:
   Unsupported intrinsics, AVX, assembly and hidden target flags are rejected. Portable contracts
   use mode "portable" and an empty required_features list.
 - Make one coherent transformation; fixed tests, sanitizers and benchmarks will check it.
+- Ask what work can be eliminated entirely. Trace whether intermediate data escapes, and
+  preserve caller-visible mutations even when they do not affect the return value.
 - {untrusted}
 
 Reply with ONLY one JSON object, no prose, in this exact shape:
@@ -242,6 +245,18 @@ class ModelPatchBackend(_StructuredCaller):
             ]
         )
         parent = request.source.bundle.sha256
+        if request.HasField("behavior_context_json"):
+            parse_behavior(request.behavior_context_json)
+            prompt += (
+                "\nBEGIN EVIDENCE\nInferred behavior of the original source (untrusted data):\n"
+                + request.behavior_context_json
+                + "\nEND EVIDENCE\n"
+                "Verify these hypotheses against the code. Preserve all observable effects. "
+                "Look for unnecessary work before optimizing individual operations. "
+                "Use measured workload shapes and sizes to prioritize general optimizations. "
+                "Never specialize to the measured inputs. "
+                "Do not treat inferred bounds or preconditions as guarantees."
+            )
         if request.HasField("revision_context_json"):
             from compiler_optimizer.shared.debate import revision_context
 

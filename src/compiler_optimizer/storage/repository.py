@@ -9,7 +9,12 @@ from importlib.resources import files
 from pathlib import Path
 
 from compiler_optimizer.shared.agent_roles import role_spec
-from compiler_optimizer.shared.benchmarking import BenchmarkPlan, analyze, invalidated_role
+from compiler_optimizer.shared.benchmarking import (
+    BenchmarkPlan,
+    analyze,
+    benchmark_test_ids,
+    invalidated_role,
+)
 from compiler_optimizer.shared.contracts import (
     validate_proposal_for_request,
     validate_result_for_job,
@@ -661,7 +666,7 @@ class Repository(
                     "benchmark execution profile differs from verified compiler",
                 )
         require(
-            report["analysis"] == analyze(raw, plan, list(job.manifest.benchmark_test_ids)),
+            report["analysis"] == analyze(raw, plan, benchmark_test_ids(job)),
             "benchmark analysis differs from raw measurements",
         )
         require(

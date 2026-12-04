@@ -158,9 +158,19 @@ class CohortCoordinator:
             self.runner.compiler(original.manifest.language) == task["submission"].compiler,
             "cohort requires the original compiler image/settings",
         )
-        vref = repository.artifacts.put((verification_plan or VerificationPlan()).encode())
+        verification_plan = verification_plan or VerificationPlan()
+        vref = repository.artifacts.put(verification_plan.encode())
         base_plan = benchmark_plan or BenchmarkPlan()
         base_plan.encode()
+        analysis = repository.snippet_analysis(task_id)
+        behavior = analysis.get("inferred_behavior") if analysis else None
+        measured = [
+            f"{case['id']}: {case['shape']}"
+            for case in verification_plan.workloads
+            if case["kind"] == "benchmark"
+        ]
+        if behavior is not None and measured:
+            behavior = {**behavior, "measured_workloads": measured}
         members = []
         for name in names:
             role = generation_role(name)
@@ -172,6 +182,8 @@ class CohortCoordinator:
                 source=task["submission"].source,
                 compiler=task["submission"].compiler,
             )
+            if behavior is not None:
+                request.behavior_context_json = json.dumps(behavior, sort_keys=True)
             repository.save_request(request)
             plan = replace(
                 base_plan,

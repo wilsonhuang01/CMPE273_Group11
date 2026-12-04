@@ -12,7 +12,8 @@ PRESETS = {
     "strict": {
         "variability": 0.10,
         "minimum_gain": 0.10,
-        "regression": 0.02,
+        "memory_regression": 0.10,
+        "runtime_regression": 0.05,
         "minimum_seconds": 0.0005,
         "alpha": 0.025,
         "weighted_gain": 0.02,
@@ -20,7 +21,8 @@ PRESETS = {
     "balanced": {
         "variability": 0.15,
         "minimum_gain": 0.05,
-        "regression": 0.05,
+        "memory_regression": 0.20,
+        "runtime_regression": 0.10,
         "minimum_seconds": 0.0005,
         "alpha": 0.05,
         "weighted_gain": 0.01,
@@ -28,7 +30,8 @@ PRESETS = {
     "relaxed": {
         "variability": 0.30,
         "minimum_gain": 0.03,
-        "regression": 0.10,
+        "memory_regression": 0.30,
+        "runtime_regression": 0.15,
         "minimum_seconds": 0.0005,
         "alpha": 0.10,
         "weighted_gain": 0.005,
@@ -117,7 +120,7 @@ def apply_strictness(configuration, preset, criteria=None):
         else {
             "variability": criteria["variability_percent"] / 100,
             "minimum_gain": criteria["minimum_gain_percent"] / 100,
-            "regression": criteria["memory_regression_percent"] / 100,
+            "memory_regression": criteria["memory_regression_percent"] / 100,
             "runtime_regression": criteria["runtime_regression_percent"] / 100,
             "minimum_seconds": criteria["minimum_runtime_ms"] / 1000,
             "alpha": criteria["significance_percent"] / 100,
@@ -128,10 +131,10 @@ def apply_strictness(configuration, preset, criteria=None):
     benchmark.update(
         schema_version=2,
         objective=benchmark.get("objective", "runtime"),
-        maximum_runtime_regression=values.get("runtime_regression", values["regression"]),
+        maximum_runtime_regression=values["runtime_regression"],
         maximum_relative_mad=values["variability"],
         minimum_relative_improvement=values["minimum_gain"],
-        maximum_memory_regression=values["regression"],
+        maximum_memory_regression=values["memory_regression"],
         minimum_sample_seconds=values["minimum_seconds"],
         alpha=values["alpha"],
     )

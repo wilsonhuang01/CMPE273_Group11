@@ -466,7 +466,9 @@ class Evidence:
         result = []
         for workload, values in analysis.get("cases", {}).items():
             label(workload)
-            pairs = raw.get("cases", {}).get(workload, {}).get("pairs", [])
+            workload_evidence = raw.get("cases", {}).get(workload, {})
+            pairs = workload_evidence.get("pairs", [])
+            shape = workload_evidence.get("shape")
             repetitions = len(pairs) if pairs else None
             valid = (
                 comparable
@@ -504,6 +506,11 @@ class Evidence:
             result.append(
                 {
                     "workload": workload,
+                    **(
+                        {"workload_shape": " ".join(shape.split())[:240]}
+                        if isinstance(shape, str)
+                        else {}
+                    ),
                     "runtime": runtime,
                     "peak_memory": memory,
                     "runtime_variability": metric(values, "relative_mad", "%", 100, repetitions)

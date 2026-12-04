@@ -27,8 +27,13 @@ from compiler_optimizer.storage import Repository
 from compiler_optimizer.storage.errors import ConflictError
 
 
-@pytest.mark.parametrize("preset", ["strict", "balanced", "relaxed"])
-def test_presets_freeze_valid_thresholds_without_weakening_correctness(preset):
+@pytest.mark.parametrize(
+    ("preset", "memory_limit", "runtime_limit"),
+    [("strict", 0.10, 0.05), ("balanced", 0.20, 0.10), ("relaxed", 0.30, 0.15)],
+)
+def test_presets_freeze_valid_thresholds_without_weakening_correctness(
+    preset, memory_limit, runtime_limit
+):
     original = default_workflow()
     before = copy.deepcopy(original)
     configured = apply_strictness(original, preset)
@@ -39,6 +44,8 @@ def test_presets_freeze_valid_thresholds_without_weakening_correctness(preset):
     summary = policy_summary(configured, preset)
     assert summary["preset"] == preset
     assert summary["minimum_sample_seconds"] > 0
+    assert summary["maximum_memory_regression"] == memory_limit
+    assert summary["maximum_runtime_regression"] == runtime_limit
 
 
 def test_relaxed_accepts_large_improvement_with_fourteen_percent_variability():

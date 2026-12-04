@@ -260,6 +260,13 @@ def validate_message(message: Message) -> None:
             from compiler_optimizer.shared.debate import revision_context
 
             revision_context(message.revision_context_json)
+        if isinstance(message, pb.OptimizationRequest) and message.HasField(
+            "behavior_context_json"
+        ):
+            from compiler_optimizer.shared.snippet import parse_behavior
+
+            require(message.manifest.language == "c17", "behavior context requires C17")
+            parse_behavior(message.behavior_context_json)
         if isinstance(message, pb.Proposal):
             if message.HasField("ir"):
                 from compiler_optimizer.workers.llvm_ir import validate_ir
@@ -310,6 +317,17 @@ def validate_message(message: Message) -> None:
                 validate_ir(message.ir, message.compiler, message.source.parent_source_sha256)
             _unique_ids(
                 message.additional_test_ids, "additional test IDs", nonempty=False, maximum=32
+            )
+            _unique_ids(
+                message.generated_benchmark_test_ids,
+                "generated benchmark IDs",
+                nonempty=False,
+                maximum=10,
+            )
+            require(
+                set(message.generated_benchmark_test_ids) <= set(message.additional_test_ids)
+                and (not message.generated_benchmark_test_ids or not message.baseline),
+                "generated benchmarks must be additional candidate tests",
             )
             require(
                 not set(message.additional_test_ids) & {case.id for case in message.manifest.tests},
@@ -398,9 +416,11 @@ def validate_result_for_job(result: pb.VerificationResult, job: pb.VerificationJ
         require(result.HasField("log"), "verification job needs invocation logs")
     if result.WhichOneof("outcome") == "success":
         require(set(result.success.passed_test_ids) == test_ids, "result must cover every test")
+        from compiler_optimizer.shared.benchmarking import benchmark_test_ids
+
         require(
             {metric.test_id for metric in result.success.benchmarks}
-            == set(job.manifest.benchmark_test_ids),
+            == set(benchmark_test_ids(job)),
             "benchmark coverage differs from job",
         )
     elif result.failure.HasField("test_id"):

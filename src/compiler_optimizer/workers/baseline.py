@@ -32,12 +32,15 @@ def metadata(task_id):
     )
 
 
-def run_baseline(package, repository, runner, *, task_id=None) -> pb.VerificationResult:
+def run_baseline(
+    package, repository, runner, *, task_id=None, on_compiled=None
+) -> pb.VerificationResult:
     """Run a new baseline or resume an automatically submitted task under its original ID.
 
     Callers resuming an existing task must hold the repository pipeline lock.
     Successful/rejected results are checkpoints; only interrupted or infrastructure
     attempts may execute again. Automatic dispatch owns their total attempt budget.
+    on_compiled may record advisory evidence before any baseline inputs run.
     """
     resuming = task_id is not None
     manifest = package.manifest
@@ -96,6 +99,7 @@ def run_baseline(package, repository, runner, *, task_id=None) -> pb.Verificatio
         manifest.limits.compile_wall_seconds
         + manifest.limits.run_wall_seconds * count
         + 30 * (count + 1)
+        + (120 if on_compiled is not None else 0)
     )
     job = pb.VerificationJob(
         meta=job_meta,
@@ -157,6 +161,8 @@ def run_baseline(package, repository, runner, *, task_id=None) -> pb.Verificatio
             repository.attach_artifact(
                 task_id, binary_ref, kind="binary", job_id=job.job_id, attempt=job.attempt
             )
+            if on_compiled is not None:
+                on_compiled()
             success = pb.VerificationSuccess()
             for stage, cases in (
                 (pb.TEST, list(manifest.tests)),

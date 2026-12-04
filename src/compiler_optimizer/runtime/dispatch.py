@@ -16,7 +16,7 @@ import time
 from dataclasses import replace
 from uuid import uuid4
 
-from compiler_optimizer.agents.rpc_client import configured_client
+from compiler_optimizer.agents.rpc_client import AgentUnavailable, configured_client
 from compiler_optimizer.coordinator.round import CohortCoordinator
 from compiler_optimizer.monitoring.events import emit
 from compiler_optimizer.monitoring.watchdog import read_json, remove_owned
@@ -28,6 +28,7 @@ from compiler_optimizer.shared.lease_context import DISPATCH_CLAIM
 from compiler_optimizer.shared.manifest import ContractError, require
 from compiler_optimizer.shared.recovery import RecoveryPolicy
 from compiler_optimizer.shared.selection import SelectionPolicy
+from compiler_optimizer.shared.snippet import MAX_SOURCE_BYTES
 from compiler_optimizer.storage.errors import ArtifactError, ClaimLost, StateError
 from compiler_optimizer.workers.baseline import run_baseline
 from compiler_optimizer.workers.docker_runner import DockerRunner, InfrastructureError
@@ -35,6 +36,7 @@ from compiler_optimizer.workers.package import package_from_files, unbundle
 from compiler_optimizer.workers.remote import RemoteRunner, matching_workers
 from compiler_optimizer.workers.targets import DEFAULT_IMAGES
 from compiler_optimizer.workers.verification_plan import VerificationPlan
+from compiler_optimizer.workers.workloads import freeze_workloads
 
 
 def cleanup_task(repository, task_id, *, remote=False):
@@ -257,6 +259,9 @@ class SubmissionDispatcher:
         submission = repo.get_task(task_id)["submission"]
         package = package_from_files(unbundle(repo.artifacts.get(submission.package)))
         runner = self.runner_factory(submission)
+        agent_client = configured_client(
+            repo, replace(self.settings, agent_backend=config.get("agent_backend", "local"))
+        )
         if submission.manifest.language == "cuda17":
             from compiler_optimizer.coordinator.cuda import run_compile_task
 
@@ -265,48 +270,111 @@ class SubmissionDispatcher:
                 repo,
                 submission,
                 runner,
-                configured_client(
-                    repo, replace(self.settings, agent_backend=config.get("agent_backend", "local"))
-                ),
+                agent_client,
                 config["agents"],
             )
             repo.finish_execution(task_id)
             return
-        repo.checkpoint_execution(task_id, "baseline")
-        baseline = run_baseline(package, repo, runner, task_id=task_id)
+        analyze = (
+            agent_client is not None
+            and submission.manifest.language == "c17"
+            and submission.source.bundle.size_bytes <= 2 * MAX_SOURCE_BYTES
+            and sum(map(len, package.sources.values())) <= MAX_SOURCE_BYTES
+            and repo.snippet_analysis(task_id) is None
+        )
+        repo.checkpoint_execution(task_id, "analyzing" if analyze else "baseline")
+
+        def analyze_compiled_source():
+            try:
+                record = agent_client.analyze_snippet(submission)
+            except (AgentUnavailable, ValueError):
+                # Advisory analysis cannot block the baseline and existing verification gates.
+                record = {
+                    "schema_version": 1,
+                    "source_sha256": submission.source.bundle.sha256,
+                    "status": "unavailable",
+                }
+            repo.record_snippet_analysis(task_id, record)
+            repo.checkpoint_execution(task_id, "baseline")
+
+        baseline = run_baseline(
+            package,
+            repo,
+            runner,
+            task_id=task_id,
+            on_compiled=analyze_compiled_source if analyze else None,
+        )
         if baseline.WhichOneof("outcome") != "success":
             if repo.get_task(task_id)["status"] == "failed":
                 repo.finish_execution(task_id)
                 return
             raise InfrastructureError("baseline infrastructure failure")
-        repo.checkpoint_execution(task_id, "optimizing")
         if stop is not None and stop.is_set():
             return
-        coordinator_type, debate_options = CohortCoordinator, {}
+        options = {}
+        frozen_session = repo.get_selection_session(task_id)
+        selection_policy = SelectionPolicy.parse(config["selection_policy"])
+        debate_policy = None
+        from compiler_optimizer.shared.debate import DebatePolicy
+
         if "debate_policy" in config:
+            debate_policy = DebatePolicy.parse(config["debate_policy"])
+        if frozen_session is None:
+            verification = VerificationPlan.parse(config["verification_plan"])
+            analysis = repo.snippet_analysis(task_id)
+            if analysis and analysis.get("workload_design"):
+                repo.checkpoint_execution(task_id, "checking_workloads")
+                binary = next(
+                    pb_ref
+                    for pb_ref in repo.list_artifacts(task_id)
+                    if pb_ref["kind"] == "binary"
+                    and pb_ref["owner_id"] == f"{baseline.job_id}/{baseline.attempt}"
+                )
+                from compiler_optimizer.shared.v1 import contracts_pb2 as pb
+
+                verification = freeze_workloads(
+                    package,
+                    verification,
+                    runner,
+                    analysis,
+                    repo.artifacts.get(
+                        pb.ArtifactRef(
+                            **{key: binary[key] for key in ("key", "sha256", "size_bytes")}
+                        )
+                    ),
+                    extra_excluded=(
+                        (case["stdin"].encode(), tuple(case["args"]))
+                        for case in (debate_policy.heldout_cases if debate_policy else ())
+                    ),
+                )
+            if verification.workloads and debate_policy is None:
+                debate_policy = DebatePolicy(
+                    max_rounds=min(3, selection_policy.maximum_candidates),
+                    search_mode="until_improvement",
+                )
+            options = {
+                "agents": config["agents"],
+                "policy": selection_policy,
+                "verification_plan": verification,
+                "benchmark_plan": BenchmarkPlan.parse(config["benchmark_plan"]),
+            }
+        if stop is not None and stop.is_set():
+            return
+        repo.checkpoint_execution(task_id, "optimizing")
+        coordinator_type, debate_options = CohortCoordinator, {}
+        if debate_policy is not None or (frozen_session and repo.debate_run(task_id)):
             from compiler_optimizer.coordinator.debate import DebateCoordinator
-            from compiler_optimizer.shared.debate import DebatePolicy
 
             coordinator_type = DebateCoordinator
-            debate_options["debate_policy"] = DebatePolicy.parse(config["debate_policy"])
+            debate_options["debate_policy"] = debate_policy
         coordinator = coordinator_type(
             repo,
             runner,
             self.broker_factory(),
             recovery=self.recovery_factory(runner, RecoveryPolicy.parse(config["recovery_policy"])),
-            agent_client=configured_client(
-                repo, replace(self.settings, agent_backend=config.get("agent_backend", "local"))
-            ),
+            agent_client=agent_client,
             **debate_options,
         )
-        options = {}
-        if repo.get_selection_session(task_id) is None:
-            options = {
-                "agents": config["agents"],
-                "policy": SelectionPolicy.parse(config["selection_policy"]),
-                "verification_plan": VerificationPlan.parse(config["verification_plan"]),
-                "benchmark_plan": BenchmarkPlan.parse(config["benchmark_plan"]),
-            }
         coordinator.resume_locked(task_id, **options)
         repo.finish_execution(task_id)
 

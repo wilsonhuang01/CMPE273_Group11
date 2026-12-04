@@ -10,6 +10,7 @@ from dataclasses import asdict, dataclass
 from compiler_optimizer.shared.manifest import ContractError, require
 from compiler_optimizer.workers.domains import DomainGenerator
 from compiler_optimizer.workers.fuzz_policy import FuzzPolicy
+from compiler_optimizer.workers.workloads import validate_frozen
 
 
 def _object(pairs):
@@ -52,12 +53,13 @@ class VerificationPlan:
     generator: ArrayGenerator | DomainGenerator | None = None
 
     coverage: FuzzPolicy | None = None
+    workloads: tuple[dict, ...] = ()
 
     @classmethod
     def parse(cls, data):
         if isinstance(data, bytes | str):
             try:
-                require(len(data) <= 65536, "verification plan exceeds 64 KiB")
+                require(len(data) <= 3 * 1024**2, "verification plan exceeds 3 MiB")
                 data = json.loads(data, object_pairs_hook=_object)
             except (ValueError, UnicodeError, RecursionError) as error:
                 raise ContractError("invalid verification plan JSON") from error
@@ -73,7 +75,8 @@ class VerificationPlan:
         _fields(
             data,
             {"schema_version", "comparison", "sanitizer", "generator"}
-            | ({"coverage"} if coverage is not None else set()),
+            | ({"coverage"} if coverage is not None else set())
+            | ({"workloads"} if "workloads" in data else set()),
         )
         _integer(data["schema_version"], 1, 1)
         require(data["sanitizer"] in ("undefined", "address-undefined"), "unsupported sanitizer")
@@ -148,7 +151,15 @@ class VerificationPlan:
                 **{key: value for key, value in generator.items() if key not in ("kind", "args")},
                 args=tuple(args),
             )
-        return cls(mode, float(absolute), float(relative), data["sanitizer"], generator, coverage)
+        return cls(
+            mode,
+            float(absolute),
+            float(relative),
+            data["sanitizer"],
+            generator,
+            coverage,
+            validate_frozen(data.get("workloads", [])),
+        )
 
     def as_dict(self):
         comparison = {"mode": self.comparison}
@@ -159,6 +170,7 @@ class VerificationPlan:
             )
         return {
             **({"coverage": asdict(self.coverage)} if self.coverage is not None else {}),
+            **({"workloads": list(self.workloads)} if self.workloads else {}),
             "schema_version": 1,
             "comparison": comparison,
             "sanitizer": self.sanitizer,
@@ -204,6 +216,7 @@ class InputCase:
     args: tuple[str, ...]
     expected: bytes | None
     kind: str = "supplied"
+    reference: dict | None = None
 
     def record(self):
         return {
@@ -227,6 +240,18 @@ def generate_cases(package, plan):
         )
         for case in package.manifest.tests
     ]
+    cases.extend(
+        InputCase(
+            case["id"],
+            base64.b64decode(case["stdin"]),
+            tuple(case["args"]),
+            None,
+            case["kind"],
+            case["reference"],
+        )
+        for case in plan.workloads
+        if case["kind"] != "holdout"
+    )
     domain = plan.generator
     if domain is None:
         return cases

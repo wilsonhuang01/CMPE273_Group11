@@ -235,6 +235,11 @@ class AgentServiceStub(object):
         Args:
             channel: A grpc.Channel.
         """
+        self.AnalyzeSnippet = channel.unary_unary(
+                '/compiler_optimizer.v1.AgentService/AnalyzeSnippet',
+                request_serializer=compiler__optimizer_dot_shared_dot_v1_dot_contracts__pb2.Submission.SerializeToString,
+                response_deserializer=compiler__optimizer_dot_shared_dot_v1_dot_contracts__pb2.AgentAssessment.FromString,
+                _registered_method=True)
         self.GenerateProposal = channel.unary_unary(
                 '/compiler_optimizer.v1.AgentService/GenerateProposal',
                 request_serializer=compiler__optimizer_dot_shared_dot_v1_dot_contracts__pb2.OptimizationRequest.SerializeToString,
@@ -269,6 +274,12 @@ class AgentServiceStub(object):
 
 class AgentServiceServicer(object):
     """Missing associated documentation comment in .proto file."""
+
+    def AnalyzeSnippet(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
 
     def GenerateProposal(self, request, context):
         """Missing associated documentation comment in .proto file."""
@@ -309,6 +320,11 @@ class AgentServiceServicer(object):
 
 def add_AgentServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
+            'AnalyzeSnippet': grpc.unary_unary_rpc_method_handler(
+                    servicer.AnalyzeSnippet,
+                    request_deserializer=compiler__optimizer_dot_shared_dot_v1_dot_contracts__pb2.Submission.FromString,
+                    response_serializer=compiler__optimizer_dot_shared_dot_v1_dot_contracts__pb2.AgentAssessment.SerializeToString,
+            ),
             'GenerateProposal': grpc.unary_unary_rpc_method_handler(
                     servicer.GenerateProposal,
                     request_deserializer=compiler__optimizer_dot_shared_dot_v1_dot_contracts__pb2.OptimizationRequest.FromString,
@@ -349,6 +365,33 @@ def add_AgentServiceServicer_to_server(servicer, server):
  # This class is part of an EXPERIMENTAL API.
 class AgentService(object):
     """Missing associated documentation comment in .proto file."""
+
+    @staticmethod
+    def AnalyzeSnippet(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/compiler_optimizer.v1.AgentService/AnalyzeSnippet',
+            compiler__optimizer_dot_shared_dot_v1_dot_contracts__pb2.Submission.SerializeToString,
+            compiler__optimizer_dot_shared_dot_v1_dot_contracts__pb2.AgentAssessment.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
 
     @staticmethod
     def GenerateProposal(request,

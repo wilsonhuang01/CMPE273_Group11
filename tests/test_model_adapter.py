@@ -10,10 +10,12 @@ import sys
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
+from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
 from test_agent_rpc import agents, local_agent, pipeline  # noqa: F401 (pytest fixtures)
+from test_selection import CohortBroker, MeasuredRunner
 
 from compiler_optimizer.agents.model import (
     BedrockProvider,
@@ -36,11 +38,18 @@ from compiler_optimizer.agents.model_backends import (
 from compiler_optimizer.agents.rpc_client import AgentUnavailable
 from compiler_optimizer.agents.rpc_service import AgentService
 from compiler_optimizer.agents.rpc_store import AgentStore
+from compiler_optimizer.agents.snippet import LINK_PROBE, analyze_snippet
+from compiler_optimizer.runtime.coordinator import CoordinatorService
+from compiler_optimizer.runtime.dispatch import SubmissionDispatcher
 from compiler_optimizer.shared.agents_rpc import valid_backend
 from compiler_optimizer.shared.manifest import ContractError
 from compiler_optimizer.shared.patches import apply_patch
 from compiler_optimizer.shared.v1 import contracts_pb2 as pb
+from compiler_optimizer.shared.workflow import default_workflow
+from compiler_optimizer.storage import Repository
 from compiler_optimizer.workers.baseline import metadata
+from compiler_optimizer.workers.docker_runner import Invocation
+from compiler_optimizer.workers.package import read_package
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 SOURCE = (EXAMPLES / "sum-array-optimized/main.c").read_bytes()
@@ -93,6 +102,54 @@ def config(**changes):
 
 def client(provider, ledger=None, **changes):
     return ModelClient(config(**changes), provider, ledger, "performance")
+
+
+@pytest.mark.parametrize(
+    ("kind", "entry_point", "links", "missing", "expected_status"),
+    [
+        ("program", "main", [True], [], "ready_for_test_design"),
+        ("function", "update", [False, True], [], "needs_harness"),
+        ("function", "update", [False, False], [], "needs_context"),
+        ("function", "update", [False, True], ["Unknown pointer length"], "needs_context"),
+    ],
+)
+def test_snippet_intake_uses_compiler_evidence(kind, entry_point, links, missing, expected_status):
+    source = f"int {entry_point}(void) {{ return 0; }}\n".encode()
+    attempts = []
+
+    class Runner:
+        def compile(self, package):
+            index = len(attempts)
+            attempts.append(package.sources)
+            if links[index]:
+                return Invocation(b"", b"", 0.1, 0, 0, binary=b"binary")
+            return Invocation(b"", b"linker diagnostic", 0.1, 0, 1, failure="nonzero_exit")
+
+        def compiler(self, language):
+            return pb.CompilerSettings(language=language, target="linux-aarch64")
+
+    behavior = {
+        "kind": kind,
+        "entry_point": entry_point,
+        "summary": "Returns zero",
+        "inputs": [],
+        "outputs": ["Returns 0"],
+        "side_effects": [],
+        "bounds": [],
+        "missing_context": missing,
+    }
+    provider = Scripted({"kind": kind}, behavior)
+    report = analyze_snippet(source, Runner(), client(provider), "test-task")
+
+    assert report["status"] == expected_status
+    assert report["inferred_behavior"] == behavior
+    assert attempts[0] == {"snippet.c": source}
+    assert len(attempts) == len(links)
+    if len(links) == 2:
+        assert attempts[1] == {"snippet.c": source, "snippet_probe.c": LINK_PROBE}
+        assert "linker diagnostic" in provider.calls[0]["messages"][0]["text"]
+    assert len(provider.calls) == 2
+    assert "rejected" in provider.calls[1]["messages"][-1]["text"]
 
 
 def request(role=pb.PERFORMANCE, parent="a" * 64):
@@ -420,6 +477,80 @@ def model_services(local_agent, agents, providers):  # noqa: F811
         settings, agent_timeout_seconds=30, agent_endpoints=json.dumps({**endpoints, **overrides})
     )
     return settings, services
+
+
+@pytest.mark.parametrize("analysis_available", [True, False])
+def test_automatic_workflow_reuses_snippet_analysis_on_resume(
+    tmp_path,
+    agents,  # noqa: F811
+    local_agent,  # noqa: F811
+    new_program,
+    monkeypatch,
+    analysis_available,
+):
+    class Interrupted(BaseException):
+        pass
+
+    behavior = {
+        "kind": "program",
+        "entry_point": "main",
+        "summary": "Reads bounded integers and prints their sum.",
+        "inputs": ["An element count and integers from stdin"],
+        "outputs": ["Sum and exit status"],
+        "side_effects": [],
+        "bounds": ["Input values are checked"],
+        "missing_context": [],
+    }
+    generator = Scripted(behavior if analysis_available else ModelUnavailable("offline"), PATCH)
+    settings, _ = model_services(local_agent, agents, {"performance": (pb.PERFORMANCE, generator)})
+    package = read_package(new_program)
+    runner = MeasuredRunner(package)
+    repo = Repository(tmp_path / "automatic")
+    task = str(uuid4())
+    submission = pb.Submission(
+        meta=metadata(task),
+        manifest=package.manifest,
+        compiler=runner.compiler(package.manifest.language),
+        package=repo.artifacts.put(package.package_bundle),
+        source=pb.SourceVersion(version=1, bundle=repo.artifacts.put(package.source_bundle)),
+    )
+    workflow = {**default_workflow(), "agent_backend": "rpc", "agents": ["performance"]}
+    CoordinatorService(repo, workflow_configuration=workflow).SubmitSubmission(submission, Mock())
+
+    def dispatch():
+        return SubmissionDispatcher(
+            repo,
+            settings,
+            runner_factory=lambda _: runner,
+            broker_factory=lambda: CohortBroker(repo),
+            recovery_factory=lambda *_: None,
+        ).run_once()
+
+    execute = runner.execute
+
+    def interrupt_baseline(*args, **kwargs):
+        report = repo.snippet_analysis(task)
+        assert report["status"] == ("completed" if analysis_available else "unavailable")
+        assert report["source_sha256"] == submission.source.bundle.sha256
+        assert len(generator.calls) == 1
+        assert not repo.list_requests(task)
+        raise Interrupted
+
+    monkeypatch.setattr(runner, "execute", interrupt_baseline)
+    with pytest.raises(Interrupted):
+        dispatch()
+    monkeypatch.setattr(runner, "execute", execute)
+    assert dispatch()
+    assert repo.get_execution(task)["stage"] == "completed"
+    assert len(generator.calls) == 2
+    analysis_prompt, generation_prompt = (call["messages"][0]["text"] for call in generator.calls)
+    assert '"linked": true' in analysis_prompt and "BEGIN FILE main.c" in analysis_prompt
+    assignment = repo.list_requests(task)[0]
+    assert assignment.HasField("behavior_context_json") == analysis_available
+    assert (behavior["summary"] in generation_prompt) == analysis_available
+    assert [row["operation_id"] for row in repo.list_agent_rpc_calls(task)].count(
+        "analyze-snippet"
+    ) == 1
 
 
 def test_model_agents_optimize_a_new_program_through_unchanged_gates(
