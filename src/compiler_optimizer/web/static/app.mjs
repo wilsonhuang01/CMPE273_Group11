@@ -85,7 +85,11 @@ function showTask(state) {
   const statusText = state.task?.reason === 'user_stopped' ? 'Cancelled — this task has been stopped.' :
     state.task?.result?.outcome === 'baseline_retained' ? 'Completed — original code kept.' :
     state.task?.result?.outcome === 'candidate_selected' ? 'Completed — an improved candidate was selected.' : lifecycle[state.task?.state];
-  text('task-status', state.task ? `${statusText}${state.stale ? ' Last known status; this information is stale.' : ''}` : 'Task status unavailable.');
+  // Say why updates stopped in the banner itself; the details section starts collapsed.
+  const note = state.connection === 'timed_out' ? ' Updates paused after 10 minutes; select Resume polling to check again.' :
+    state.stale ? ' Last known status; this information is stale.' : '';
+  text('task-status', state.task ? `${statusText}${note}` : state.connection === 'not_found' ?
+    'Task not found. Check the task link; this page does not start a new task.' : 'Task status unavailable.');
   $('task-status').setAttribute('data-state', state.task?.reason === 'user_stopped' ? 'cancelled' : state.task?.state || 'unknown');
   const stages = {queued: 'Waiting to start', baseline: 'Verifying the original program',
     analyzing: 'Analyzing what the original code does',
