@@ -22,3 +22,6 @@ CMakeUserPresets.json
 *.tfplan
 infra/aws/config/*local.tfvars.json
 infra/aws/config/backend.json
+
+# Personal Claude Code settings
+.claude/settings.local.json

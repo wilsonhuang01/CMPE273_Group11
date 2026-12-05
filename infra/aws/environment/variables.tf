@@ -158,7 +158,7 @@ variable "enable_bedrock" {
 variable "bedrock_model_id" {
   type        = string
   default     = ""
-  description = "Model or inference-profile ID the agents call when enable_bedrock is set, e.g. us.anthropic.claude-sonnet-4-6."
+  description = "Model or inference-profile ID the agents call when enable_bedrock is set, e.g. qwen.qwen3-coder-next or us.anthropic.claude-sonnet-4-6."
 }
 
 variable "bedrock_model_patterns" {
@@ -167,6 +167,8 @@ variable "bedrock_model_patterns" {
   default = [
     "arn:aws:bedrock:*::foundation-model/anthropic.*",
     "arn:aws:bedrock:*:*:inference-profile/*anthropic.*",
+    "arn:aws:bedrock:*::foundation-model/qwen.*",
+    "arn:aws:bedrock:*:*:inference-profile/*qwen.*",
   ]
 }
 

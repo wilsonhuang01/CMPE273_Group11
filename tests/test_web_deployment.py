@@ -459,9 +459,13 @@ def test_staging_agents_call_a_model_their_role_may_invoke():
     variables = terraform("variables.tf")
     start = variables.index('variable "bedrock_model_patterns"')
     patterns = re.findall(r'"(arn:aws:bedrock:[^"]+)"', variables[start : start + 600])
-    profile = f"arn:aws:bedrock:us-west-2:761018878812:inference-profile/{model_id}"
-    model = f"arn:aws:bedrock:us-east-1::foundation-model/{model_id.split('.', 1)[1]}"
-    assert any(fnmatch(profile, p) for p in patterns)
+    region = staging["region"]
+    if re.match(r"(us|eu|apac|global)\.", model_id):
+        # A cross-region inference profile and the foundation model it routes to.
+        profile = f"arn:aws:bedrock:{region}:761018878812:inference-profile/{model_id}"
+        assert any(fnmatch(profile, p) for p in patterns)
+        model_id = model_id.split(".", 1)[1]
+    model = f"arn:aws:bedrock:{region}::foundation-model/{model_id}"
     assert any(fnmatch(model, p) for p in patterns)
     assert "MODEL_ID          = var.enable_bedrock ? var.bedrock_model_id" in terraform(
         "control_plane.tf"
