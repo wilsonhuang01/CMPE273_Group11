@@ -407,10 +407,35 @@ resource "aws_ecs_task_definition" "web" {
   }
 
   container_definitions = jsonencode([
+    # Fargate creates the /tmp scratch volume owned by root; this one-shot container makes
+    # it usable (sticky, world-writable) before the non-root web process starts. The
+    # ledger's EFS access point already belongs to the web user.
+    {
+      name                   = "volume-init"
+      image                  = local.app_image
+      essential              = false
+      user                   = "0"
+      readonlyRootFilesystem = true
+      entryPoint             = ["sh", "-c"]
+      command                = ["chmod 1777 /tmp"]
+      linuxParameters = {
+        capabilities = { drop = ["ALL"], add = ["FOWNER"] }
+      }
+      mountPoints = [{ sourceVolume = "tmp", containerPath = "/tmp", readOnly = false }]
+      logConfiguration = {
+        logDriver = "awslogs"
+        options = {
+          awslogs-group         = aws_cloudwatch_log_group.web[0].name
+          awslogs-region        = var.region
+          awslogs-stream-prefix = "volume-init"
+        }
+      }
+    },
     {
       name                   = "web"
       image                  = local.app_image
       essential              = true
+      dependsOn              = [{ containerName = "volume-init", condition = "SUCCESS" }]
       entryPoint             = ["python", "-m", "compiler_optimizer.web"]
       user                   = "10001:10001"
       readonlyRootFilesystem = true

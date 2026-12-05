@@ -410,3 +410,16 @@ def test_published_environment_document_leaves_room_under_the_ssm_limit():
     assert "url" in web and "capability_parameter" in web
     for removed in ("target_group_arn", "load_balancer_dns", "allowed_cidrs", "rate_limit"):
         assert removed not in web
+
+
+@pytest.mark.parametrize("name", ["control_plane.tf", "web.tf"])
+def test_scratch_volumes_are_prepared_before_the_non_root_service_starts(name):
+    text = terraform(name)
+    init = text[text.index('name                   = "volume-init"') :]
+    init = init[: init.index("\n    },")]
+    assert "essential              = false" in init and 'user                   = "0"' in init
+    assert "chmod 1777 /tmp" in init
+    assert 'drop = ["ALL"], add = [' in init and "SYS_ADMIN" not in init
+    assert '{ containerName = "volume-init", condition = "SUCCESS" }' in text
+    # The service container itself keeps every restriction.
+    assert 'drop = ["ALL"] }' in text and "readonlyRootFilesystem = true" in text

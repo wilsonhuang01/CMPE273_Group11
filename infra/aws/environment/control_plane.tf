@@ -274,10 +274,40 @@ resource "aws_ecs_task_definition" "control" {
   }
 
   container_definitions = jsonencode([
+    # Fargate creates these scratch volumes owned by root, and the service runs as a
+    # non-root user. This one-shot container prepares them, exits, and only then does the
+    # service start (dependsOn SUCCESS); the service keeps every restriction below.
+    {
+      name                   = "volume-init"
+      image                  = local.app_image
+      essential              = false
+      user                   = "0"
+      readonlyRootFilesystem = true
+      entryPoint             = ["sh", "-c"]
+      command = [
+        "chmod 1777 /tmp && chown ${each.value.user} ${each.value.state} && chmod 0700 ${each.value.state}",
+      ]
+      linuxParameters = {
+        capabilities = { drop = ["ALL"], add = ["CHOWN", "FOWNER"] }
+      }
+      mountPoints = [
+        { sourceVolume = "state", containerPath = each.value.state, readOnly = false },
+        { sourceVolume = "tmp", containerPath = "/tmp", readOnly = false },
+      ]
+      logConfiguration = {
+        logDriver = "awslogs"
+        options = {
+          awslogs-group         = aws_cloudwatch_log_group.service[each.key].name
+          awslogs-region        = var.region
+          awslogs-stream-prefix = "volume-init"
+        }
+      }
+    },
     {
       name                   = each.key
       image                  = local.app_image
       essential              = true
+      dependsOn              = [{ containerName = "volume-init", condition = "SUCCESS" }]
       command                = ["--role", each.value.role]
       user                   = each.value.user
       readonlyRootFilesystem = true
