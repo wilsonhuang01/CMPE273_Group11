@@ -17,7 +17,7 @@ operator can confirm the account is clean.
 """
 
 PROJECT = "cmpe273-optimizer"
-REPOSITORIES = (f"{PROJECT}/app", f"{PROJECT}/compiler")
+REPOSITORIES = tuple(f"{PROJECT}/{name}" for name in ("app", "compiler", "prometheus", "grafana"))
 
 
 def _chunks(items, size):

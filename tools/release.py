@@ -1082,6 +1082,66 @@ def _region():
     return json.loads((CONFIG / "release.tfvars.json").read_text())["region"]
 
 
+# --- Monitoring images ---------------------------------------------------------------------
+
+MONITORING_IMAGES = ("prometheus", "grafana")
+COMPOSE = ROOT / "compose.yaml"
+
+
+def pinned_monitoring_images(compose=COMPOSE):
+    """The upstream Prometheus and Grafana images compose.yaml pins: {name: (ref, tag)}.
+    The ECR tag is the upstream version with a leading v (the environment's default
+    monitoring_images)."""
+    text = Path(compose).read_text()
+    pinned = {}
+    for name in MONITORING_IMAGES:
+        match = re.search(rf"image:\s*(\S+/{name}):(v?[0-9][0-9.]*)@(sha256:[0-9a-f]{{64}})", text)
+        if not match:
+            raise ReleaseError(f"compose.yaml pins no {name} image by digest")
+        repository, version, digest = match.groups()
+        pinned[name] = (f"{repository}@{digest}", "v" + version.removeprefix("v"))
+    return pinned
+
+
+def mirror_monitoring(ecr, environment, *, run=subprocess.run, log=print, wait_scan=True):
+    """Copy the pinned upstream images for the environment's CPU into ECR; the private
+    subnets cannot reach Docker Hub. Existing tags are left alone (tags are immutable)."""
+    settings = environment_settings(environment)
+    platform = next(
+        p
+        for p, v in PLATFORMS.items()
+        if v["worker_architecture"] == settings["worker_architecture"]
+    )
+    copied = {}
+    with registry_session(run) as env:
+        registry = ecr_login(ecr, env)
+        for name, (upstream, tag) in pinned_monitoring_images().items():
+            repository = f"{PROJECT}/{name}"
+            try:
+                found = ecr.describe_images(
+                    repositoryName=repository, imageIds=[{"imageTag": tag}]
+                )["imageDetails"][0]
+                log(f"{repository}:{tag} already mirrored ({found['imageDigest']})")
+                copied[name] = found["imageDigest"]
+                continue
+            except ecr.exceptions.ImageNotFoundException:
+                pass
+            target = f"{registry}/{repository}:{tag}"
+            log(f"mirroring {upstream} ({platform}) to {target}")
+            run_command(["docker", "pull", "--quiet", "--platform", platform, upstream], run=run)
+            run_command(["docker", "tag", upstream, target], run=run)
+            push_with_retries(target, platform=platform, run=run, env=env, log=log)
+            copied[name] = ecr.describe_images(
+                repositoryName=repository, imageIds=[{"imageTag": tag}]
+            )["imageDetails"][0]["imageDigest"]
+        if wait_scan:
+            for name, digest in copied.items():
+                findings = scan_findings(ecr, f"{PROJECT}/{name}", digest)
+                summary = scan_summary(findings, accepted=set())
+                log(f"scan {name}: {summary['counts'] or 'no findings'}")
+    return copied
+
+
 def _clients(names):
     try:
         import boto3
@@ -1143,6 +1203,12 @@ def main(argv=None):
 
     status = sub.add_parser("status", help="show an environment's release history")
     status.add_argument("--env", required=True)
+
+    mirror = sub.add_parser(
+        "mirror-monitoring",
+        help="copy the Prometheus and Grafana images pinned in compose.yaml into ECR",
+    )
+    mirror.add_argument("--env", required=True, help="environment whose CPU architecture to copy")
 
     local = sub.add_parser(
         "local", help="build, validate, scan, promote and deploy from this machine"
@@ -1221,6 +1287,10 @@ def main(argv=None):
                 deploy_after=not args.no_deploy,
             )
             print(f"{outcome.upper()}: {pointer['version']} in {args.env}")
+        elif args.command == "mirror-monitoring":
+            (ecr,) = _clients(["ecr"])
+            for name, digest in mirror_monitoring(ecr, args.env).items():
+                print(f"MIRRORED: {name} {digest}")
         elif args.command == "status":
             (ssm,) = _clients(["ssm"])
             for entry in history(ssm, args.env):

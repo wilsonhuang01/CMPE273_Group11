@@ -188,3 +188,13 @@ output "broker_bootstrap_password" {
   value       = random_password.broker_bootstrap.result
   sensitive   = true
 }
+
+output "monitoring" {
+  description = "Grafana and Prometheus (observability.tf). Grafana user admin; password in the grafana-admin-password secret."
+  value = local.monitoring_enabled ? {
+    grafana         = "https://${local.monitoring_hosts.grafana.host}"
+    prometheus      = "https://${local.monitoring_hosts.prometheus.host}"
+    allowed_cidrs   = local.monitoring_cidrs
+    password_secret = aws_secretsmanager_secret.service["grafana-admin-password"].name
+  } : null
+}

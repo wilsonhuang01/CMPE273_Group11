@@ -296,7 +296,7 @@ class FakeClient:
 
 def test_repositories_are_emptied_by_unique_digest():
     def images(repositoryName):
-        if repositoryName.endswith("compiler"):
+        if not repositoryName.endswith("/app"):
             raise Missing()
         return [{"imageIds": [{"imageDigest": f"sha256:{i % 150}"} for i in range(300)]}]
 

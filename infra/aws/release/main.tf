@@ -36,7 +36,9 @@ locals {
   partition  = data.aws_partition.current.partition
   # app: coordinator, scheduler, worker and agent services (multi-arch Python image).
   # compiler: the trusted sandbox toolchain; each platform's image labels its target.
-  repositories = toset(["app", "compiler"])
+  # prometheus, grafana: upstream images pinned in compose.yaml, copied by
+  # `./project release mirror-monitoring` (private subnets cannot reach Docker Hub).
+  repositories = toset(["app", "compiler", "prometheus", "grafana"])
   oidc_host    = "token.actions.githubusercontent.com"
   oidc_arn = (
     var.create_github_oidc_provider

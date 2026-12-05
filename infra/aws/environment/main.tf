@@ -39,6 +39,8 @@ locals {
   endpoint_services = toset(concat(
     var.interface_endpoints,
     var.enable_bedrock && !var.enable_nat_gateway ? ["bedrock-runtime"] : [],
+    # Prometheus finds the EC2 workers through the EC2 API (observability.tf).
+    var.enable_monitoring_ui && !var.enable_nat_gateway ? ["ec2"] : [],
   ))
 
   # Every secret is created empty; `./project infra up` seeds random values in memory.
@@ -86,6 +88,14 @@ resource "terraform_data" "guards" {
     precondition {
       condition     = !var.enable_bedrock || can(regex("^[A-Za-z0-9._:/-]{1,200}$", var.bedrock_model_id))
       error_message = "enable_bedrock needs bedrock_model_id (the agents refuse to start without MODEL_ID)."
+    }
+    precondition {
+      condition = !var.enable_monitoring_ui || (
+        var.web_domain_name != "" && var.web_hosted_zone_id != "" &&
+        length(var.monitoring_allowed_cidrs) + length(var.api_allowed_cidrs) > 0 &&
+        (length(var.monitoring_allowed_cidrs) > 0 || length(var.api_allowed_cidrs) <= 4)
+      )
+      error_message = "enable_monitoring_ui needs web_domain_name with web_hosted_zone_id, and monitoring_allowed_cidrs (or at most 4 api_allowed_cidrs) to restrict access."
     }
     precondition {
       condition     = var.worker_capacity.max <= var.max_worker_ceiling

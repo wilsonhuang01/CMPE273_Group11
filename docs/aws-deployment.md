@@ -87,6 +87,23 @@ The browser frontend runs as one more ECS service (`web`); see
   collectors as `/metrics` (namespace `CMPE273/Optimizer`). That needs no agent, scraper
   or IAM permission. Counters are sent as deltas. The dashboard `cmpe273-optimizer-<env>`
   mirrors the Grafana views.
+- **Prometheus and Grafana** ([observability.tf](../infra/aws/environment/observability.tf),
+  [prepare.py](../monitoring/aws/prepare.py)). With `enable_monitoring_ui` (on in
+  staging) the local stack also runs on AWS, as one Fargate task:
+  `https://grafana.<web domain>` and `https://prometheus.<web domain>`. The web load
+  balancer forwards these host names only from `monitoring_allowed_cidrs` (default
+  `api_allowed_cidrs`); every other address gets 403. Grafana's login is `admin`, with the
+  password in the `grafana-admin-password` secret:
+  `aws secretsmanager get-secret-value --secret-id cmpe273-optimizer/<env>/grafana-admin-password --query SecretString --output text`.
+  - Prometheus scrapes the same `optimizer-services` and `optimizer-agents` jobs and alert
+    rules as locally. It finds the ECS services through Cloud Map and the worker hosts
+    through the EC2 API (an `ec2` interface endpoint).
+  - Grafana loads the local dashboard. Amazon MQ has no Prometheus endpoint, so the
+    queue-depth panel reads `AWS/AmazonMQ` from a CloudWatch data source instead.
+  - Prometheus keeps 7 days on the task's ephemeral storage. A replaced task starts empty;
+    CloudWatch keeps the history. Upstream images are pinned in `compose.yaml` and copied
+    into ECR by `./project release mirror-monitoring --env <env>`, before `infra up`.
+  - Cost: about $15 a month for the task and about $7 for the `ec2` endpoint.
 - **Alarms** (only once a release is deployed), to an encrypted SNS topic that emails
   `alarm_emails`:
 

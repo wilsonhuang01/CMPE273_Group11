@@ -452,3 +452,44 @@ variable "credentials_seeded" {
   default     = false
   description = "Set by `./project infra`: the broker and cache secrets have values, so their rotation can be configured."
 }
+
+# --- Prometheus and Grafana (observability.tf) -----------------------------------------------
+
+variable "enable_monitoring_ui" {
+  type        = bool
+  default     = false
+  description = "Run Prometheus and Grafana (the local observability stack) behind the web load balancer. Needs web_domain_name with web_hosted_zone_id, and images copied by `./project release mirror-monitoring`."
+}
+
+variable "monitoring_allowed_cidrs" {
+  type        = list(string)
+  default     = []
+  description = "IPv4 CIDRs that may open Grafana and Prometheus. Empty: api_allowed_cidrs. At most 4 (one load balancer rule condition)."
+  validation {
+    condition     = length(var.monitoring_allowed_cidrs) <= 4 && alltrue([for cidr in var.monitoring_allowed_cidrs : can(cidrhost(cidr, 0)) && cidr != "0.0.0.0/0"])
+    error_message = "monitoring_allowed_cidrs must be at most 4 IPv4 CIDRs, not 0.0.0.0/0."
+  }
+}
+
+variable "monitoring_images" {
+  type        = map(string)
+  description = "ECR tags of the mirrored upstream images; they match the versions pinned in compose.yaml."
+  default = {
+    prometheus = "v3.13.5"
+    grafana    = "v13.2.3"
+  }
+}
+
+variable "monitoring_task_size" {
+  type = object({ cpu = number, memory = number })
+  default = {
+    cpu    = 512
+    memory = 1024
+  }
+}
+
+variable "monitoring_retention" {
+  type        = string
+  default     = "7d"
+  description = "Prometheus retention on the task's ephemeral storage (lost when the task is replaced)."
+}

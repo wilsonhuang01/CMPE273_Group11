@@ -40,7 +40,8 @@ locals {
         state    = "/var/lib/compiler-optimizer"
         count    = var.service_capacity.scheduler_tasks
         size     = var.task_size.scheduler
-        discover = false
+        # Registered for Prometheus (observability.tf); nothing connects to it otherwise.
+        discover = true
       }
     },
     {
