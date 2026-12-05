@@ -406,7 +406,13 @@ def refresh_workers(env, *, wait=True):
 # --- client access -----------------------------------------------------------------------------
 
 
-def api_client(env, timeout=120):
+# The coordinator refuses uploads whose remaining deadline exceeds MAX_TRANSFER_SECONDS
+# (120 s); a client deadline of exactly 120 s can arrive slightly above that after gRPC
+# rounds it, so operator calls keep a margin. Long waits poll within their own limit.
+OPERATOR_RPC_SECONDS = 110
+
+
+def api_client(env, timeout=OPERATOR_RPC_SECONDS):
     from compiler_optimizer.client import OptimizerClient, client_channel
 
     endpoint = env.config["control_plane"]["api_endpoint"]
@@ -423,7 +429,7 @@ def api_client(env, timeout=120):
 def preserve_evidence(env, task_ids, output, *, upload=True):
     """Results through the public API, plus the release and configuration they ran on."""
     output = Path(output)
-    channel, client = api_client(env, timeout=600)
+    channel, client = api_client(env)
     saved = []
     try:
         for task_id in task_ids:
@@ -470,7 +476,7 @@ def smoke(env, *, package=SMOKE_PACKAGE, wait_seconds=900):
     from compiler_optimizer.workers.package import read_package
 
     endpoint = env.config["control_plane"]["api_endpoint"]
-    channel, client = api_client(env, timeout=600)
+    channel, client = api_client(env)
     result = {"endpoint": endpoint}
     try:
         result["health"] = "SERVING" if check_health(channel) else "NOT_SERVING"

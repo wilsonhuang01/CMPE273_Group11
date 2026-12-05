@@ -433,3 +433,11 @@ def test_scratch_volumes_are_prepared_before_the_non_root_service_starts(name):
     assert '{ containerName = "volume-init", condition = "SUCCESS" }' in text
     # The service container itself keeps every restriction.
     assert 'drop = ["ALL"] }' in text and "readonlyRootFilesystem = true" in text
+
+
+def test_operator_clients_stay_within_the_per_rpc_limit():
+    from compiler_optimizer.shared.transfer import MAX_TRANSFER_SECONDS
+
+    assert operations.OPERATOR_RPC_SECONDS < MAX_TRANSFER_SECONDS
+    text = (ROOT / "tools/operations.py").read_text()
+    assert not re.search(r"api_client\(env, timeout=\d", text)
