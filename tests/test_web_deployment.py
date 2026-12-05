@@ -467,3 +467,22 @@ def test_staging_agents_call_a_model_their_role_may_invoke():
         "control_plane.tf"
     )
     assert "enable_bedrock needs bedrock_model_id" in terraform("main.tf")
+
+
+def test_model_agents_get_enough_time_from_the_coordinator():
+    from compiler_optimizer.agents.model import ModelConfig
+
+    plane = terraform("control_plane.tf")
+    match = re.search(r'AGENT_TIMEOUT_SECONDS\s*=\s*var\.enable_bedrock \? "(\d+)" : "15"', plane)
+    assert match, "the coordinator must raise its agent deadline when Bedrock is on"
+    budget = int(match.group(1))
+    # One full model call plus a repair attempt, within the coordinator's 120 s ceiling.
+    assert 2 * ModelConfig().timeout_seconds <= budget + 10 and budget <= 120
+
+
+def test_rate_limit_leaves_room_for_several_open_pages_per_ip():
+    variables = terraform("variables.tf")
+    start = variables.index('variable "web_rate_limit"')
+    limit = int(re.search(r"default\s*=\s*(\d+)", variables[start:]).group(1))
+    polls_per_page = 5 * 60 // 2  # polling.mjs reads every 2 s while a task is open
+    assert limit >= 10 * polls_per_page

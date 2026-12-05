@@ -433,8 +433,8 @@ variable "web_allowed_cidrs" {
 
 variable "web_rate_limit" {
   type        = number
-  default     = 300
-  description = "AWS WAF limit on requests per client IP in any 5 minutes (the page polls about every 2 s). 0 disables the web ACL."
+  default     = 2000
+  description = "AWS WAF limit on requests per client IP in any 5 minutes. One open task page polls every 2 s (about 150 requests), and a campus network shares one IP, so this allows about a dozen open pages per IP. 0 disables the web ACL."
   validation {
     condition     = var.web_rate_limit == 0 || (var.web_rate_limit >= 100 && var.web_rate_limit <= 20000000)
     error_message = "web_rate_limit must be 0 or 100-20000000 (the AWS WAF range)."

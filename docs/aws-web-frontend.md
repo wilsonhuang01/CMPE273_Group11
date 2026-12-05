@@ -32,9 +32,10 @@ browser ──HTTPS──▶ ALB (+ WAF per-IP rate limit) ──HTTP──▶ w
   and the page itself explains an outage better than a missing site would.
 - **Open to everyone, within limits.** The page has no login and `web_allowed_cidrs`
   defaults to `0.0.0.0/0`. Spending is bounded by the AWS WAF limit per client IP
-  (`web_rate_limit`, default 300 requests per 5 minutes; the page polls about every
-  2 s), the adapter's limit of 8 concurrent requests, one job per worker, and the worker
-  Auto Scaling maximum (staging: 2 hosts).
+  (`web_rate_limit`, default 2000 requests per 5 minutes; an open task page polls about
+  every 2 s, roughly 150 requests, and visitors on one campus network share an IP), the
+  adapter's limit of 8 concurrent requests, one job per worker, and the worker Auto
+  Scaling maximum (staging: 2 hosts).
 - **Submissions stay disabled until proven.** The adapter enables Run only when a
   capability record names its coordinator and shows native C17 execution. On AWS that
   record lives in the SSM parameter `/cmpe273-optimizer/<env>/web-capability`. It starts

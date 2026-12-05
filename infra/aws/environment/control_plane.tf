@@ -72,18 +72,21 @@ locals {
 
   service_environment = {
     coordinator = merge(local.common_environment, local.coordinator_environment, {
-      GRPC_HOST          = "0.0.0.0"
-      GRPC_PORT          = tostring(local.ports.grpc)
-      STATE_DIRECTORY    = "/var/lib/compiler-optimizer"
-      EXECUTION_ENABLED  = "true"
-      TRANSFER_ENABLED   = "true"
-      FLEET_ENABLED      = "true"
-      EXECUTION_BACKEND  = "remote"
-      AGENT_BACKEND      = "rpc"
-      AGENT_TLS          = "true"
-      AGENT_ENDPOINTS    = local.agent_endpoints
-      METRICS_SERVICE    = "coordinator"
-      METRICS_REPOSITORY = "true"
+      GRPC_HOST         = "0.0.0.0"
+      GRPC_PORT         = tostring(local.ports.grpc)
+      STATE_DIRECTORY   = "/var/lib/compiler-optimizer"
+      EXECUTION_ENABLED = "true"
+      TRANSFER_ENABLED  = "true"
+      FLEET_ENABLED     = "true"
+      EXECUTION_BACKEND = "remote"
+      AGENT_BACKEND     = "rpc"
+      AGENT_TLS         = "true"
+      AGENT_ENDPOINTS   = local.agent_endpoints
+      # Whole agent call budget. Model calls take far longer than the 15 s default:
+      # 110 s fits a 60 s model call plus a repair, under the 120 s maximum.
+      AGENT_TIMEOUT_SECONDS = var.enable_bedrock ? "110" : "15"
+      METRICS_SERVICE       = "coordinator"
+      METRICS_REPOSITORY    = "true"
     })
     scheduler = merge(local.common_environment, {
       STATE_DIRECTORY      = "/var/lib/compiler-optimizer"
