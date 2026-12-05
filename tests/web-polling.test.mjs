@@ -217,11 +217,14 @@ test('two-hour expiry also aborts a hanging read', async () => {
   assert.equal(env.poller.state.inFlight, false);
 });
 
-test('request deadline aborts at 15s and schedules a recoverable read error', async () => {
+test('request deadline aborts at 60s and schedules a recoverable read error', async () => {
   const env = environment([(_url, {signal}) => new Promise((_resolve, reject) => {
     signal.addEventListener('abort', () => reject(new DOMException('Timed out', 'AbortError')));
   })]);
-  void env.poller.start(ID); await env.advance(15000);
+  void env.poller.start(ID); await env.advance(59999);
+  // A slow first read of a finished task must not be abandoned early.
+  assert.equal(env.requests[0].signal.aborted, false);
+  await env.advance(1);
   assert.equal(env.requests[0].signal.aborted, true);
   assert.equal(env.poller.state.connection, 'disconnected');
   assert.equal(env.poller.state.nextReadAt, env.options.now() + 2000);

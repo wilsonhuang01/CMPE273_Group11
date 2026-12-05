@@ -13,6 +13,9 @@ const FAST_MS = 10 * 60 * 1000;
 const FAST_INTERVAL_MS = 2000;
 const SLOW_INTERVAL_MS = 15000;
 const SESSION_MS = 2 * 60 * 60 * 1000;
+// The first read after a task finishes verifies its whole evidence snapshot on the server,
+// which can take tens of seconds; later reads are served from a saved copy.
+const READ_TIMEOUT_MS = 60000;
 
 export function retryAfter(value, now) {
   if (!value) return 0;
@@ -137,7 +140,7 @@ export class TaskPoller {
     this.clearTimer(this.pollTimer); this.pollTimer = null;
     const generation = ++this.generation;
     const controller = new AbortController(); this.controller = controller;
-    this.requestTimer = this.setTimer(() => controller.abort(), 15000);
+    this.requestTimer = this.setTimer(() => controller.abort(), READ_TIMEOUT_MS);
     this.emit({inFlight: true,
       connection: ['paused', 'timed_out', 'not_found', 'error', 'stopped'].includes(this.state.connection) ?
         'connecting' : this.state.connection});

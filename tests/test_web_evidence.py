@@ -3,6 +3,7 @@
 import hashlib
 import json
 import shutil
+import sqlite3
 from pathlib import Path
 from unittest.mock import Mock
 from uuid import uuid4
@@ -166,6 +167,12 @@ def snapshot(tmp_path):
         )
         (root / "artifacts.json").write_text(json.dumps(catalog))
         rpc.status.return_value = result
+        # Republishing stands in for a different finished task: drop the saved view so the
+        # next read rebuilds and re-validates it.
+        ledger = tmp_path / "ledger.sqlite3"
+        if ledger.exists():
+            with sqlite3.connect(ledger) as db:
+                db.execute("DELETE FROM task_views")
 
     rpc = Mock()
     rpc.download.side_effect = lambda _id, destination, **_: Path(
@@ -501,6 +508,9 @@ def test_activity_uses_verified_receipts_and_redacts_recovery_secrets(snapshot):
     assert task["recovery_events"][0]["status"] == "lease_expired"
     assert "secret/raw-text" not in json.dumps(task)
     assert "lease_token" not in json.dumps(task)
+    # A finished task never runs again; reuse the fixture as a different, running task.
+    with sqlite3.connect(s["tmp_path"] / "ledger.sqlite3") as db:
+        db.execute("DELETE FROM task_views")
     s["rpc"].status.return_value = pb.OptimizationResult(status="running", stage="optimizing")
     s["rpc"].download_activity.side_effect = lambda _id, dest: Path(
         shutil.copytree(s["root"], dest)
@@ -840,3 +850,53 @@ def test_failure_evidence_compatibility_does_not_accept_unknown_formats(snapshot
     snapshot["publish"]()
     with pytest.raises(ValueError, match="unsupported evidence version"):
         Evidence(snapshot["root"], snapshot["task_id"]).read(ref, abstention=True)
+
+
+def test_finished_task_views_are_built_once_and_served_from_the_ledger(snapshot):
+    s = snapshot
+    first = s["adapter"].get_task(s["task_id"])
+    downloads = s["rpc"].download.call_count
+    assert downloads == 1
+    # Later reads, including from a new web process, skip the full snapshot download.
+    again = Adapter(Settings(ledger=s["tmp_path"] / "ledger.sqlite3"), lambda _: s["rpc"])
+    assert again.get_task(s["task_id"]) == first
+    assert s["adapter"].get_task(s["task_id"]) == first
+    assert s["rpc"].download.call_count == downloads
+
+
+def test_concurrent_reads_of_a_finishing_task_share_one_build(snapshot):
+    import threading
+    import time
+
+    s = snapshot
+    original = s["rpc"].download.side_effect
+
+    def slow(*args, **kwargs):
+        time.sleep(0.3)
+        return original(*args, **kwargs)
+
+    s["rpc"].download.side_effect = slow
+    views = []
+    readers = [
+        threading.Thread(target=lambda: views.append(s["adapter"].get_task(s["task_id"])))
+        for _ in range(4)
+    ]
+    for reader in readers:
+        reader.start()
+    for reader in readers:
+        reader.join()
+    assert len(views) == 4 and all(v == views[0] for v in views)
+    assert s["rpc"].download.call_count == 1
+
+
+def test_running_task_views_are_never_saved(snapshot):
+    s = snapshot
+    with sqlite3.connect(s["tmp_path"] / "ledger.sqlite3") as db:
+        db.execute("CREATE TABLE IF NOT EXISTS task_views (id TEXT PRIMARY KEY, view TEXT)")
+    s["rpc"].status.return_value = pb.OptimizationResult(status="running", stage="optimizing")
+    s["rpc"].download_activity.side_effect = lambda _id, dest: Path(
+        shutil.copytree(s["root"], dest)
+    )
+    s["adapter"].get_task(s["task_id"])
+    with sqlite3.connect(s["tmp_path"] / "ledger.sqlite3") as db:
+        assert db.execute("SELECT COUNT(*) FROM task_views").fetchone()[0] == 0

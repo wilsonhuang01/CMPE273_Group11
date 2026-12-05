@@ -7,6 +7,7 @@ import os
 import re
 import sqlite3
 import tempfile
+import threading
 import time
 import zipfile
 from contextlib import contextmanager
@@ -169,6 +170,8 @@ class Adapter:
         self.environment = json.dumps(
             [settings.endpoint, settings.tls, settings.ca, settings.token_env], sort_keys=True
         )
+        self._task_locks = {}
+        self._task_locks_guard = threading.Lock()
 
     @contextmanager
     def database(self):
@@ -189,6 +192,12 @@ class Adapter:
                     "CREATE TABLE IF NOT EXISTS packages (id TEXT PRIMARY KEY, "
                     "upload_sha TEXT NOT NULL, package_sha TEXT NOT NULL, "
                     "receipt TEXT NOT NULL, data BLOB, created REAL NOT NULL)"
+                )
+                # A finished task's view never changes, and building it means downloading
+                # and verifying the whole evidence snapshot (tens of MB, tens of seconds).
+                db.execute(
+                    "CREATE TABLE IF NOT EXISTS task_views (id TEXT PRIMARY KEY, "
+                    "view TEXT NOT NULL)"
                 )
                 db.execute("INSERT OR IGNORE INTO environment VALUES (1, ?)", (self.environment,))
                 if (
@@ -461,8 +470,37 @@ class Adapter:
                 raise
         return {"task_id": task_id, "status": result.status}
 
+    def _saved_view(self, task_id):
+        with self.database() as db:
+            saved = db.execute("SELECT view FROM task_views WHERE id=?", (task_id,)).fetchone()
+        return json.loads(saved[0]) if saved else None
+
+    def _task_lock(self, task_id):
+        with self._task_locks_guard:
+            return self._task_locks.setdefault(task_id, threading.Lock())
+
     def get_task(self, task_id):
+        """Read a task's view. Finished tasks are built once and then served from the ledger;
+        concurrent reads of one task wait for a single build instead of repeating it."""
         identifier(task_id)
+        saved = self._saved_view(task_id)
+        if saved is not None:
+            return saved
+        with self._task_lock(task_id):
+            saved = self._saved_view(task_id)
+            if saved is not None:
+                return saved
+            view = self._read_task(task_id)
+            if view["state"] in {"completed", "failed", "rejected"}:
+                with self.database() as db:
+                    db.execute(
+                        "INSERT OR IGNORE INTO task_views VALUES (?, ?)",
+                        (task_id, json.dumps(view, sort_keys=True)),
+                    )
+                    db.commit()
+            return view
+
+    def _read_task(self, task_id):
         with self.database() as db:
             row = db.execute("SELECT body FROM requests WHERE id=?", (task_id,)).fetchone()
         with self.client(10) as client:
