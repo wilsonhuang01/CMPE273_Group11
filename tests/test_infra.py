@@ -357,3 +357,8 @@ def test_a_rotation_waits_for_the_configuration_test_to_finish():
     assert client.polls == 3
     with pytest.raises(infra.InfraError, match="AWSPENDING"):
         infra.wait_no_pending(PendingThenClear(10**6), "s", timeout=0, sleep=lambda _: None)
+
+
+def test_terraform_keeps_the_cache_auth_marker_that_infra_up_adds():
+    secrets = (ROOT / "infra/aws/environment/secrets.tf").read_text()
+    assert f'ignore_changes = [tags["{infra.AUTH_ENFORCED_TAG}"]]' in secrets

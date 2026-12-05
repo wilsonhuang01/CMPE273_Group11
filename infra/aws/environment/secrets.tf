@@ -10,6 +10,12 @@ resource "aws_secretsmanager_secret" "service" {
   kms_key_id              = aws_kms_key.secrets.arn
   recovery_window_in_days = local.secret_recovery_days
   tags                    = { Seed = "random-alphanumeric-48" }
+
+  lifecycle {
+    # `./project infra up` tags the cache secret once the cache requires its AUTH token.
+    # Removing the tag would make every later run repeat that 10-20 minute change.
+    ignore_changes = [tags["AuthEnforced"]]
+  }
 }
 
 # Non-secret service settings that accompany the secrets.
