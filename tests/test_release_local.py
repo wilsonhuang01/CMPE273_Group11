@@ -40,6 +40,8 @@ class FakeRun:
         stdout = ""
         if text.startswith("docker info"):
             stdout = self.architecture + "\n"
+        elif text.startswith("docker context inspect"):
+            stdout = "unix:///tmp/docker.sock\n"
         elif "clang-18" in command:
             stdout = "Ubuntu clang version 18.1.3\n"
         elif text.startswith("docker image inspect"):
@@ -210,6 +212,14 @@ def test_local_release_validates_pushes_scans_and_promotes(tmp_path, monkeypatch
     assert env["COMPILER_TARGET"] == "linux-aarch64" and env["BASELINE_DOCKER_TESTS"] == "1"
     assert all("--platform linux/arm64" in c for c in commands if c.startswith("docker build"))
     assert "secret-password" not in " ".join(commands)  # the ECR password goes via stdin
+    # Login and pushes use a throwaway client config, never the operator's credential store.
+    assert not any(c.startswith("docker login") for c in commands)
+    registry_calls = [run.envs[i] for i, c in enumerate(commands) if c.startswith("docker push")]
+    assert registry_calls and all(
+        e["DOCKER_HOST"] == "unix:///tmp/docker.sock" and "release-docker-" in e["DOCKER_CONFIG"]
+        for e in registry_calls
+    )
+    assert not Path(registry_calls[0]["DOCKER_CONFIG"]).exists()
     for image in release.IMAGES:
         for tag in ("v{v}-arm64", "v{v}"):
             name = tag.format(v=release.project_version())

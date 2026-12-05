@@ -869,22 +869,84 @@ def validate_candidates(platform, *, unit_tests=True, run=subprocess.run, log=pr
     )
 
 
-def ecr_login(ecr, *, run=subprocess.run):
+CREDENTIAL_HELPER = "cmpe273-release"
+# Docker's credential-helper protocol: `get` reads a registry on stdin and prints its
+# login as JSON; `store` and `erase` are accepted and ignored.
+HELPER_SCRIPT = """#!/bin/sh
+here=$(dirname "$0")
+case "$1" in
+  get)
+    read -r server
+    registry=$(cat "$here/registry")
+    if [ "${server#https://}" = "$registry" ]; then
+      cat "$here/credential.json"
+    else
+      echo "credentials not found in native keychain"
+      exit 1
+    fi ;;
+  *) cat >/dev/null ;;
+esac
+"""
+
+
+class registry_session:
+    """A throwaway Docker client config for the pushes, without `docker login`.
+
+    The operator's own config may keep logins in an OS credential store (the macOS
+    Keychain) that refuses non-interactive use, and Docker for Mac falls back to it
+    whenever no store is named. The temporary config names a credential helper in the
+    same private directory that serves the 12-hour ECR token from a 0600 file; the whole
+    directory is deleted after the push. The current Docker endpoint is pinned so the
+    same engine (and its built images) is used.
+    """
+
+    def __init__(self, run=subprocess.run):
+        self.run = run
+
+    def __enter__(self):
+        import os
+        import tempfile
+
+        host = run_command(
+            ["docker", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"],
+            run=self.run,
+            capture=True,
+        ).strip()
+        self.directory = tempfile.TemporaryDirectory(prefix="release-docker-")
+        path = Path(self.directory.name)
+        os.chmod(path, 0o700)
+        (path / "config.json").write_text(json.dumps({"credsStore": CREDENTIAL_HELPER}) + "\n")
+        helper = path / f"docker-credential-{CREDENTIAL_HELPER}"
+        helper.write_text(HELPER_SCRIPT)
+        os.chmod(helper, 0o700)
+        return {
+            **os.environ,
+            "DOCKER_CONFIG": str(path),
+            "DOCKER_HOST": host,
+            "PATH": f"{path}{os.pathsep}{os.environ.get('PATH', '')}",
+        }
+
+    def __exit__(self, *exc):
+        self.directory.cleanup()
+
+
+def ecr_login(ecr, env):
+    """Give the session's credential helper the ECR login; returns the registry host."""
     import base64
+    import os
 
     data = ecr.get_authorization_token()["authorizationData"][0]
     user, password = base64.b64decode(data["authorizationToken"]).decode().split(":", 1)
     registry = data["proxyEndpoint"].removeprefix("https://")
-    run_command(
-        ["docker", "login", "--username", user, "--password-stdin", registry],
-        run=run,
-        capture=True,
-        stdin=password,
-    )
+    directory = Path(env["DOCKER_CONFIG"])
+    (directory / "registry").write_text(registry + "\n")
+    descriptor = os.open(directory / "credential.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(descriptor, "w") as output:
+        json.dump({"ServerURL": registry, "Username": user, "Secret": password}, output)
     return registry
 
 
-def push_candidates(registry, version, platform, *, run=subprocess.run, log=print):
+def push_candidates(registry, version, platform, *, run=subprocess.run, log=print, env=None):
     """Push per-platform and version tags; return build records and index references."""
     arch = PLATFORMS[platform]["arch"]
     compiler_version = run_command(
@@ -908,7 +970,7 @@ def push_candidates(registry, version, platform, *, run=subprocess.run, log=prin
             run_command(
                 ["docker", "tag", f"release/{image}:candidate", f"{repository}:{name}"], run=run
             )
-            run_command(["docker", "push", "--quiet", f"{repository}:{name}"], run=run)
+            run_command(["docker", "push", "--quiet", f"{repository}:{name}"], run=run, env=env)
         digests = run_command(
             [
                 "docker",
@@ -953,8 +1015,9 @@ def local_release(
     log(f"RELEASE {version} from {revision[:12]} for {environment} ({platform})")
     build_candidates(version, revision, platform, run=run, log=log)
     validate_candidates(platform, unit_tests=unit_tests, run=run, log=log)
-    registry = ecr_login(ecr, run=run)
-    records, indexes = push_candidates(registry, version, platform, run=run, log=log)
+    with registry_session(run) as env:
+        registry = ecr_login(ecr, env)
+        records, indexes = push_candidates(registry, version, platform, run=run, log=log, env=env)
     manifest = assemble_manifest(
         version=version, revision=revision, records=records, indexes=indexes, platforms=[platform]
     )
