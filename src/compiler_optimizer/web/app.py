@@ -35,6 +35,21 @@ MESSAGES = {
     "incompatible_backend": "The backend returned an unsupported response.",
     "internal_error": "The operation failed. Preserve the submission identity when retrying.",
     "rate_limited": "The web service is busy. Retry this operation later.",
+    "not_found": "The requested page or resource does not exist.",
+}
+
+# The page loads only its own module scripts and stylesheet (no inline code), so every
+# response can forbid everything else, including framing by other sites.
+SECURITY_HEADERS = {
+    "Content-Security-Policy": (
+        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+        "connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+    ),
+    "Strict-Transport-Security": "max-age=31536000",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+    "Cross-Origin-Opener-Policy": "same-origin",
 }
 
 
@@ -94,6 +109,7 @@ def create_app(adapter=None):
         if active >= 8:
             response = error_response(APIError(429, "rate_limited", retryable=True), request)
             response.headers["Cache-Control"] = "no-store"
+            response.headers.update(SECURITY_HEADERS)
             return response
         active += 1
         try:
@@ -103,7 +119,7 @@ def create_app(adapter=None):
         finally:
             active -= 1
         response.headers["Cache-Control"] = "no-store"
-        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers.update(SECURITY_HEADERS)
         return response
 
     def error_response(error, request):
@@ -134,6 +150,8 @@ def create_app(adapter=None):
 
     @app.exception_handler(HTTPException)
     async def http_error(request, error):
+        if error.status_code == 404:
+            return error_response(APIError(404, "not_found"), request)
         return error_response(APIError(400, "invalid_request"), request)
 
     @app.get("/")

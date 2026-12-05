@@ -480,3 +480,35 @@ def test_catalog_examples_submit_the_selected_package(setup, example_id):
     assert rpc.submit.call_args.args[1] == package.package_bundle
     assert http.post("/api/v1/tasks", json=body).status_code == 202
     assert rpc.submit.call_args.args[1] == package.package_bundle
+
+
+def test_every_response_carries_browser_security_headers(setup):
+    adapter, _ = setup
+    http = TestClient(create_app(adapter))
+    for response in (http.get("/"), http.get("/static/app.mjs"), http.get("/no-such-page")):
+        headers = response.headers
+        policy = headers["content-security-policy"]
+        assert "default-src 'none'" in policy and "script-src 'self'" in policy
+        assert "frame-ancestors 'none'" in policy and "unsafe-inline" not in policy
+        assert headers["x-frame-options"] == "DENY"
+        assert headers["strict-transport-security"].startswith("max-age=")
+        assert headers["x-content-type-options"] == "nosniff"
+        assert headers["referrer-policy"] == "no-referrer"
+    # The page itself must not need anything the policy forbids.
+    page = (ROOT / "src/compiler_optimizer/web/static/index.html").read_text()
+    assert "<script>" not in page and "style=" not in page and " on" + "click=" not in page
+
+
+def test_unknown_paths_are_not_found(setup):
+    adapter, _ = setup
+    http = TestClient(create_app(adapter))
+    response = http.get("/no-such-page")
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "not_found"
+    assert http.get("/static/missing.mjs").status_code == 404
+    assert http.get("/tasks/invalid").status_code == 400
+
+
+def test_the_server_does_not_announce_itself():
+    source = (ROOT / "src/compiler_optimizer/web/__main__.py").read_text()
+    assert "server_header=False" in source

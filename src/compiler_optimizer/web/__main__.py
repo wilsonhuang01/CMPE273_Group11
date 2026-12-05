@@ -61,6 +61,7 @@ def main():
         # X-Forwarded-Proto only from FORWARDED_ALLOW_IPS (default: loopback only).
         proxy_headers=True,
         forwarded_allow_ips=os.getenv("FORWARDED_ALLOW_IPS", "127.0.0.1"),
+        server_header=False,
     )
 
 
