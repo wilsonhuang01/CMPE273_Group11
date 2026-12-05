@@ -211,6 +211,7 @@ data "aws_iam_policy_document" "execution_tls" {
     coordinator = [aws_secretsmanager_secret.tls["coordinator"].arn]
     scheduler   = []
     agents      = [aws_secretsmanager_secret.tls["agents"].arn]
+    web         = []
   }
   statement {
     sid       = "InternalCaCertificate"

@@ -156,6 +156,8 @@ class Settings:
             capability=Path(os.environ["WEB_CAPABILITY_FILE"])
             if os.getenv("WEB_CAPABILITY_FILE")
             else None,
+            # Installed images ship the examples outside the source tree.
+            example=Path(os.getenv("WEB_EXAMPLES_DIRECTORY", ROOT / "examples")) / "sum-array",
         )
 
 

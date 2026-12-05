@@ -7,6 +7,10 @@ put into service and rotated, and protected environments need an explicit
 confirmation before teardown. It also builds the Lambda packages reproducibly and
 runs the in-VPC service check (`validate`). The account-level release stack (ECR
 repositories and GitHub OIDC roles, action S) uses the `release-*` commands.
+
+`destroy-all` removes every environment, the release stack and what they leave outside
+Terraform (tools/teardown.py); `leftovers` lists anything of the project still in the
+account afterwards.
 """
 
 import argparse
@@ -51,6 +55,10 @@ OPTIONAL_LOCAL_KEYS = {
     "api_domain_name",
     "api_hosted_zone_id",
     "api_certificate_arn",
+    "web_domain_name",
+    "web_hosted_zone_id",
+    "web_certificate_arn",
+    "web_allowed_cidrs",
 }
 TLS_DAYS = {"ca": 825, "server": 397}
 SECRET_WORDS = ("password", "secret", "token", "access_key", "private_key", "credential")
@@ -846,13 +854,153 @@ def cmd_release_output(_args):
 
 
 def cmd_release_down(args):
-    plan = release_plan(prepare_release(), destroy=True)
-    print("Repositories that still hold images are not deleted (force_delete = false).")
+    variables = prepare_release()
+    if args.delete_images or args.delete_evidence:
+        teardown = _teardown()
+        session = aws_session(release_settings()[0]["region"])
+        if not confirm(
+            "Delete every release image"
+            + (" and every evidence object" if args.delete_evidence else "")
+            + " first?",
+            args.yes,
+        ):
+            print("Not destroyed.")
+            return
+        if args.delete_images:
+            teardown.empty_repositories(session.client("ecr"))
+        if args.delete_evidence:
+            teardown.empty_bucket(session.client("s3"), evidence_bucket(session))
+    elif args.keep_evidence:
+        keep_evidence_bucket()
+    plan = release_plan(variables, destroy=True)
+    if not args.delete_images:
+        print("Repositories that still hold images are not deleted (use --delete-images).")
     if not confirm("Destroy the release stack?", args.yes):
         print("Not destroyed.")
         return
     terraform(["apply", "-input=false", str(plan)], RELEASE_STACK)
     plan.unlink(missing_ok=True)
+
+
+# --- Complete teardown -------------------------------------------------------------------
+
+
+def _teardown():
+    sys.path.insert(0, str(Path(__file__).parent))
+    import teardown
+
+    return teardown
+
+
+def evidence_bucket(session):
+    return f"{PROJECT}-evidence-{caller_account(session)}-{session.region_name}"
+
+
+def keep_evidence_bucket():
+    """Forget the evidence bucket in the release state so a destroy leaves it in place."""
+    addresses = terraform(["state", "list"], RELEASE_STACK, capture=True).split()
+    kept = [a for a in addresses if a.startswith("aws_s3_bucket") and ".evidence" in a]
+    if kept:
+        terraform(["state", "rm", *kept], RELEASE_STACK)
+        print("Evidence bucket kept: it is no longer managed by the release stack.")
+
+
+def stack_resources(directory):
+    try:
+        return terraform(["state", "list"], directory, capture=True).split()
+    except subprocess.CalledProcessError:
+        return []
+
+
+def cmd_destroy_all(args):
+    """Every environment, the release stack and what they left outside Terraform."""
+    teardown = _teardown()
+    backend = load_backend()
+    print(
+        "This removes, in account order:\n"
+        "  1. every environment (dev, staging, production) that has resources,\n"
+        "     plus its release pointer, task definitions, manual snapshots and log groups;\n"
+        "  2. the release stack: ECR repositories and images, GitHub OIDC roles"
+        + (", and the evidence bucket" if args.delete_evidence else " (evidence bucket kept)")
+        + ";\n"
+        + (
+            "  3. the Terraform state bucket and lock table.\n"
+            if args.delete_state
+            else "  3. nothing else: Terraform state history stays in the state bucket.\n"
+        )
+        + "Each Terraform step shows its saved plan and asks again unless --yes is given."
+    )
+    if not confirm("Destroy the whole deployment?", args.yes):
+        print("Not destroyed.")
+        return
+    for environment in ENVIRONMENTS:
+        settings, files, session = prepare(environment, packages=False)
+        if not stack_resources(STACK):
+            print(f"{environment}: nothing deployed")
+        else:
+            files = [
+                *files,
+                *package_arguments(
+                    {
+                        "rotation_package": build_rotation_package(),
+                        "service_check_package": build_service_check_package(),
+                    }
+                ),
+            ]
+            if not destroy_allowed(settings, args.confirm_protected):
+                raise InfraError(
+                    f"{environment} uses data_protection=retain; rerun with "
+                    f"--confirm-protected {environment} after taking any required backups"
+                )
+            plan = write_plan(environment, files, destroy=True)
+            if not confirm(f"Destroy {environment}?", args.yes):
+                raise InfraError(f"stopped before destroying {environment}")
+            terraform(["apply", "-input=false", str(plan)], STACK)
+            plan.unlink(missing_ok=True)
+            print(f"REMOVED: {environment} infrastructure")
+        teardown.environment_cleanup(session, environment)
+
+    prepare_release()
+    session = aws_session(release_settings()[0]["region"])
+    if stack_resources(RELEASE_STACK):
+        teardown.empty_repositories(session.client("ecr"))
+        if args.delete_evidence:
+            teardown.empty_bucket(session.client("s3"), evidence_bucket(session))
+        else:
+            keep_evidence_bucket()
+        plan = release_plan(prepare_release(), destroy=True)
+        if not confirm("Destroy the release stack?", args.yes):
+            raise InfraError("stopped before destroying the release stack")
+        terraform(["apply", "-input=false", str(plan)], RELEASE_STACK)
+        plan.unlink(missing_ok=True)
+        print("REMOVED: release stack")
+    else:
+        print("release stack: nothing deployed")
+
+    if args.delete_state:
+        teardown.delete_state_storage(session.client("s3"), session.client("dynamodb"), backend)
+        (CONFIG / "backend.json").unlink(missing_ok=True)
+        backend = None
+    report(teardown.leftovers(session, backend))
+
+
+def report(found):
+    if not found:
+        print("CLEAN: nothing tagged or named for the project remains in this region.")
+        return
+    print("REMAINING (review; KMS keys pending deletion and kept state are not listed):")
+    print(json.dumps(found, indent=2))
+
+
+def cmd_leftovers(_args):
+    settings, _ = release_settings(require_owner=False)
+    session = aws_session(settings["region"])
+    caller_account(session)
+    try:
+        backend = load_backend()
+    except InfraError:
+        backend = None
+    report(_teardown().leftovers(session, backend))
 
 
 COMMANDS = {
@@ -868,6 +1016,8 @@ COMMANDS = {
     "release-up": cmd_release_up,
     "release-output": cmd_release_output,
     "release-down": cmd_release_down,
+    "destroy-all": cmd_destroy_all,
+    "leftovers": cmd_leftovers,
 }
 
 
@@ -883,6 +1033,24 @@ def main(argv=None):
     )
     parser.add_argument(
         "--confirm-protected", metavar="ENV", help="down: confirm a retained environment"
+    )
+    parser.add_argument(
+        "--delete-images", action="store_true", help="release-down: empty ECR repositories first"
+    )
+    parser.add_argument(
+        "--delete-evidence",
+        action="store_true",
+        help="release-down/destroy-all: also delete the evidence bucket and its contents",
+    )
+    parser.add_argument(
+        "--keep-evidence",
+        action="store_true",
+        help="release-down: leave the evidence bucket in place",
+    )
+    parser.add_argument(
+        "--delete-state",
+        action="store_true",
+        help="destroy-all: also delete the Terraform state bucket and lock table",
     )
     parser.add_argument(
         "--secret",

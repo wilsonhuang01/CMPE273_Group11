@@ -7,6 +7,8 @@
 !README.md
 !src/
 !src/**
+!examples/
+!examples/**
 **/__pycache__
 **/*.pyc
 **/*.egg-info

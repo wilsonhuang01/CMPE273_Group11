@@ -394,3 +394,49 @@ variable "alarm_thresholds" {
     model_tokens_per_hour    = 2000000
   }
 }
+
+# --- Web frontend (web.tf) -------------------------------------------------------------
+
+variable "web_domain_name" {
+  type        = string
+  default     = ""
+  description = "DNS name of the browser frontend (for example optimizer.example.com). Empty: no frontend. Set it in the git-ignored local tfvars."
+}
+
+variable "web_hosted_zone_id" {
+  type        = string
+  default     = ""
+  description = "Route 53 public hosted zone for web_domain_name. With it, Terraform issues and validates the certificate and creates the alias record."
+}
+
+variable "web_certificate_arn" {
+  type        = string
+  default     = ""
+  description = "Existing ACM certificate for web_domain_name, when DNS is not in Route 53. The DNS record is then created by hand."
+}
+
+variable "web_allowed_cidrs" {
+  type        = list(string)
+  default     = ["0.0.0.0/0"]
+  description = "IPv4 CIDRs that may open the frontend. The default is everyone: the frontend has no login, so web_rate_limit and the worker ceiling bound what visitors can spend."
+  validation {
+    condition     = length(var.web_allowed_cidrs) > 0 && alltrue([for cidr in var.web_allowed_cidrs : can(cidrhost(cidr, 0))])
+    error_message = "web_allowed_cidrs must list at least one IPv4 CIDR."
+  }
+}
+
+variable "web_rate_limit" {
+  type        = number
+  default     = 300
+  description = "AWS WAF limit on requests per client IP in any 5 minutes (the page polls about every 2 s). 0 disables the web ACL."
+  validation {
+    condition     = var.web_rate_limit == 0 || (var.web_rate_limit >= 100 && var.web_rate_limit <= 20000000)
+    error_message = "web_rate_limit must be 0 or 100-20000000 (the AWS WAF range)."
+  }
+}
+
+variable "web_task_size" {
+  type        = object({ cpu = number, memory = number })
+  default     = { cpu = 256, memory = 512 }
+  description = "Fargate CPU units and MiB for the single frontend task."
+}

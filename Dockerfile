@@ -1,6 +1,7 @@
 FROM python:3.11-slim-bookworm@sha256:ef56ae98435cc40d8a27020b0b32a9941515acd5840f0fba34858bb34dd362d1 AS builder
-# Optional extras baked into the image; "bedrock" lets agent services call Amazon Bedrock.
-ARG PACKAGE_EXTRAS=bedrock
+# Optional extras baked into the image: "bedrock" lets agent services call Amazon Bedrock,
+# "postgres" lets the coordinator use Amazon RDS and "web" runs the browser frontend.
+ARG PACKAGE_EXTRAS=bedrock,postgres,web
 WORKDIR /build
 COPY pyproject.toml README.md constraints.txt ./
 COPY src/ src/
@@ -30,6 +31,9 @@ RUN groupadd --gid 10001 optimizer \
 # natively from /opt/wheels, so they run exactly this build without a separate artifact.
 COPY --from=builder /wheels /opt/wheels
 COPY --from=builder /build/rds-global-bundle.pem /etc/ssl/certs/rds-global-bundle.pem
+# Bundled example programs for the web frontend (python -m compiler_optimizer.web).
+COPY examples/ /opt/compiler-optimizer/examples/
+ENV WEB_EXAMPLES_DIRECTORY=/opt/compiler-optimizer/examples
 RUN python -m pip install --no-cache-dir --no-index /opt/wheels/*.whl
 USER 10001:10001
 WORKDIR /app

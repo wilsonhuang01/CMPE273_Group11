@@ -57,8 +57,9 @@ locals {
     agents      = ["agent-api-token"]
     monitoring  = ["grafana-admin-password"]
     worker      = ["rabbitmq-password", "redis-auth-token", "optimizer-api-token"]
+    web         = ["optimizer-api-token"]
   }
-  ecs_workloads = toset(["coordinator", "scheduler", "agents", "monitoring"])
+  ecs_workloads = toset(["coordinator", "scheduler", "agents", "monitoring", "web"])
 
   kms_deletion_window  = local.retain ? 30 : 7
   secret_recovery_days = local.retain ? 30 : 0
@@ -67,6 +68,10 @@ locals {
   release_ready = var.release_images.app != "" && var.release_images.compiler != ""
   api_enabled   = length(var.api_allowed_cidrs) > 0
   api_zone      = var.api_hosted_zone_id != ""
+  web_enabled   = var.web_domain_name != ""
+  web_zone      = var.web_hosted_zone_id != ""
+  # Public load balancer subnets exist for the gRPC API, the web frontend or both.
+  public_ingress = local.api_enabled || local.web_enabled
   # Fargate and the worker hosts share the architecture that releases are validated on.
   cpu_architecture = var.worker_architecture == "arm64" ? "ARM64" : "X86_64"
 }
@@ -116,6 +121,10 @@ resource "terraform_data" "guards" {
         var.api_domain_name != "" && (var.api_hosted_zone_id != "") != (var.api_certificate_arn != "")
       )
       error_message = "api_allowed_cidrs needs api_domain_name and exactly one of api_hosted_zone_id or api_certificate_arn."
+    }
+    precondition {
+      condition     = !local.web_enabled || ((var.web_hosted_zone_id != "") != (var.web_certificate_arn != ""))
+      error_message = "web_domain_name needs exactly one of web_hosted_zone_id or web_certificate_arn."
     }
   }
 }

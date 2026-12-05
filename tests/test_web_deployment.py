@@ -1,0 +1,399 @@
+"""The web frontend on AWS (web.tf) and complete teardown, tested without an AWS account."""
+
+import importlib.util
+import json
+import re
+import sys
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("fastapi")
+from fastapi.testclient import TestClient  # noqa: E402
+
+from compiler_optimizer.web.__main__ import prepare_environment  # noqa: E402
+from compiler_optimizer.web.adapter import Adapter, Settings  # noqa: E402
+from compiler_optimizer.web.app import create_app  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[1]
+ENVIRONMENT = ROOT / "infra" / "aws" / "environment"
+CERTIFICATE = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"
+
+
+def load(name):
+    sys.path.insert(0, str(ROOT / "tools"))
+    spec = importlib.util.spec_from_file_location(name, ROOT / f"tools/{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+infra = load("infra")
+operations = load("operations")
+teardown = load("teardown")
+
+
+def terraform(name):
+    return (ENVIRONMENT / name).read_text()
+
+
+# --- Web process start-up on ECS ---
+
+
+def test_injected_ca_and_capability_become_private_files(tmp_path):
+    record = {"native_capability": {"target": "linux-aarch64"}}
+    env = prepare_environment(
+        {
+            "WEB_OPTIMIZER_CA_PEM": CERTIFICATE,
+            "WEB_CAPABILITY_JSON": json.dumps(record),
+            "TLS_MATERIAL_DIRECTORY": str(tmp_path / "tls"),
+            "WEB_RUNTIME_DIRECTORY": str(tmp_path / "web"),
+        }
+    )
+    assert "WEB_OPTIMIZER_CA_PEM" not in env and "WEB_CAPABILITY_JSON" not in env
+    assert Path(env["WEB_OPTIMIZER_CA"]).read_text() == CERTIFICATE
+    assert json.loads(Path(env["WEB_CAPABILITY_FILE"]).read_text()) == record
+    assert Path(env["WEB_CAPABILITY_FILE"]).stat().st_mode & 0o777 == 0o600
+
+
+def test_placeholder_capability_selects_no_record(tmp_path):
+    env = prepare_environment(
+        {
+            "WEB_CAPABILITY_JSON": "pending: run ./project ops web-capability",
+            "WEB_RUNTIME_DIRECTORY": str(tmp_path),
+        }
+    )
+    assert "WEB_CAPABILITY_FILE" not in env and "WEB_CAPABILITY_JSON" not in env
+
+
+def test_capability_value_and_file_together_are_refused(tmp_path):
+    with pytest.raises(ValueError):
+        prepare_environment({"WEB_CAPABILITY_JSON": "{}", "WEB_CAPABILITY_FILE": "x.json"})
+
+
+def test_examples_directory_follows_the_environment(monkeypatch, tmp_path):
+    monkeypatch.setenv("WEB_EXAMPLES_DIRECTORY", str(tmp_path))
+    assert Settings.from_env().example == tmp_path / "sum-array"
+
+
+def test_liveness_answers_while_the_backend_is_unavailable(tmp_path):
+    adapter = Adapter(
+        Settings(endpoint="127.0.0.1:9", ledger=tmp_path / "ledger.sqlite3"),
+        client_factory=lambda timeout: (_ for _ in ()).throw(OSError("down")),
+    )
+    client = TestClient(create_app(adapter), raise_server_exceptions=False)
+    assert client.get("/healthz").status_code == 200
+    assert client.get("/readyz").status_code >= 500
+
+
+# --- Terraform shape ---
+
+
+def test_web_service_runs_one_hardened_private_task():
+    text = terraform("web.tf")
+    assert 'entryPoint             = ["python", "-m", "compiler_optimizer.web"]' in text
+    assert "readonlyRootFilesystem = true" in text and 'drop = ["ALL"]' in text
+    assert '"10001:10001"' in text and "assign_public_ip = false" in text
+    # One SQLite writer: the old task stops before a new one starts.
+    assert "desired_count          = local.release_ready ? 1 : 0" in text
+    assert "deployment_minimum_healthy_percent = 0" in text
+    assert "deployment_maximum_percent         = 100" in text
+    assert "rollback = true" in text
+    assert "docker.sock" not in text and "privileged" not in text
+
+
+def test_web_reaches_the_coordinator_with_tls_and_injected_secrets_only():
+    text = terraform("web.tf")
+    assert 'WEB_OPTIMIZER_TLS       = "true"' in text
+    assert "WEB_OPTIMIZER_ENDPOINT  = local.coordinator_rpc" in text
+    secrets = re.findall(r'\{ name = "([A-Z_]+)", valueFrom', text)
+    assert secrets == ["OPTIMIZER_API_TOKEN", "WEB_OPTIMIZER_CA_PEM", "WEB_CAPABILITY_JSON"]
+    main = terraform("main.tf")
+    assert 'web         = ["optimizer-api-token"]' in main
+    assert '"coordinator-grpc-from-${source}"' in terraform("security.tf")
+    assert '["scheduler", "worker", "web"]' in terraform("security.tf")
+
+
+def test_web_load_balancer_is_https_with_liveness_checks_and_a_rate_limit():
+    text = terraform("web.tf")
+    assert "ELBSecurityPolicy-TLS13" in text and "drop_invalid_header_fields = true" in text
+    assert 'status_code = "HTTP_301"' in text
+    assert 'path                = "/healthz"' in text
+    assert "rate_based_statement" in text and 'aggregate_key_type    = "IP"' in text
+    assert "resource_arn = aws_lb.web[0].arn" in text
+
+
+def test_web_ledger_is_encrypted_at_rest_and_in_transit():
+    text = terraform("web.tf")
+    assert "encrypted        = true" in text and "kms_key_id       = aws_kms_key.data.arn" in text
+    assert 'transit_encryption = "ENABLED"' in text
+    assert '"aws:SecureTransport"' in text
+
+
+def test_web_alarms_name_an_action_for_the_operator():
+    for description in re.findall(r'alarm_description\s+= "([^"]+)"', terraform("web.tf")):
+        assert len(description) > 30
+
+
+def test_dockerfile_ships_the_database_driver_the_frontend_and_its_examples():
+    text = (ROOT / "Dockerfile").read_text()
+    extras = re.search(r"ARG PACKAGE_EXTRAS=(\S+)", text).group(1).split(",")
+    assert {"bedrock", "postgres", "web"} <= set(extras)
+    assert "COPY examples/ /opt/compiler-optimizer/examples/" in text
+    assert "!examples/**" in (ROOT / ".dockerignore").read_text()
+
+
+def test_web_settings_are_personal_and_optional(tmp_path):
+    for environment in infra.ENVIRONMENTS:
+        source = ROOT / f"infra/aws/config/{environment}.tfvars.json"
+        (tmp_path / source.name).write_text(source.read_text())
+    local = {
+        "cost_owner": "team",
+        "budget_alert_emails": ["a@example.com"],
+        "web_domain_name": "optimizer.example.com",
+        "web_hosted_zone_id": "Z123",
+        "web_allowed_cidrs": ["0.0.0.0/0"],
+    }
+    (tmp_path / "local.tfvars.json").write_text(json.dumps(local))
+    settings, _ = infra.load_settings("staging", tmp_path)
+    assert settings["web_domain_name"] == "optimizer.example.com"
+
+
+# --- Capability record ---
+
+
+CONFIG = {
+    "control_plane": {"cluster": "cmpe273-optimizer-staging"},
+    "workers": {"target": "linux-aarch64"},
+    "web": {
+        "url": "https://optimizer.example.com",
+        "service": "web",
+        "capability_parameter": "/cmpe273-optimizer/staging/web-capability",
+        "coordinator_endpoint": "coordinator.staging.cmpe273-optimizer.internal:50051",
+    },
+}
+RELEASE = {
+    "version": "0.2.0",
+    "source_revision": "a" * 40,
+    "images": {"compiler": "1.dkr.ecr.us-west-2.amazonaws.com/x/compiler@sha256:" + "b" * 64},
+}
+SMOKE = {"health": "SERVING", "status": "completed", "task_id": "t", "seconds": 42.0}
+
+
+class Recorder:
+    def __init__(self):
+        self.calls = []
+
+    def __getattr__(self, name):
+        return lambda **kwargs: self.calls.append((name, kwargs))
+
+
+class FakeEnvironment:
+    name = "staging"
+
+    def __init__(self, config=CONFIG):
+        self.config = config
+        self.clients = {"ssm": Recorder(), "ecs": Recorder()}
+
+    def client(self, name):
+        return self.clients[name]
+
+    def release(self):
+        return RELEASE
+
+
+def test_published_record_enables_the_real_adapter(tmp_path, monkeypatch):
+    monkeypatch.setattr(operations, "OPS", tmp_path)
+    env = FakeEnvironment()
+    result = operations.publish_web_capability(env, run_smoke=lambda _: SMOKE)
+    assert result["submissions"] == "enabled"
+    (name, put), (_, update) = env.clients["ssm"].calls[0], env.clients["ecs"].calls[0]
+    assert name == "put_parameter" and put["Name"] == CONFIG["web"]["capability_parameter"]
+    assert update == {
+        "cluster": "cmpe273-optimizer-staging",
+        "service": "web",
+        "forceNewDeployment": True,
+    }
+    record = tmp_path / "record.json"
+    record.write_text(put["Value"])
+    settings = Settings(endpoint=CONFIG["web"]["coordinator_endpoint"], tls=True, capability=record)
+    assert Adapter(settings).capability() == "linux-aarch64"
+    # The record is bound to its endpoint: another coordinator does not inherit it.
+    other = Settings(endpoint="127.0.0.1:50052", tls=True, capability=record)
+    assert Adapter(other).capability() is None
+
+
+@pytest.mark.parametrize(
+    "smoke", [{**SMOKE, "health": "NOT_SERVING"}, {**SMOKE, "status": "failed"}]
+)
+def test_capability_needs_a_completed_task_on_a_serving_coordinator(smoke):
+    env = FakeEnvironment()
+    with pytest.raises(operations.OpsError):
+        operations.publish_web_capability(env, run_smoke=lambda _: smoke)
+    assert env.clients["ssm"].calls == []
+
+
+def test_withdrawing_restores_the_placeholder():
+    env = FakeEnvironment()
+    result = operations.publish_web_capability(env, withdraw=True)
+    assert result["submissions"] == "disabled"
+    assert env.clients["ssm"].calls[0][1]["Value"] == operations.WEB_CAPABILITY_PENDING
+
+
+def test_capability_without_a_frontend_explains_how_to_add_one():
+    with pytest.raises(operations.OpsError, match="web_domain_name"):
+        operations.publish_web_capability(FakeEnvironment({**CONFIG, "web": {}}), withdraw=True)
+
+
+# --- Teardown ---
+
+
+class Paginator:
+    def __init__(self, pages):
+        self.pages = pages
+
+    def paginate(self, **kwargs):
+        pages = self.pages(**kwargs) if callable(self.pages) else self.pages
+        return iter(pages)
+
+
+class Missing(Exception):
+    pass
+
+
+class FakeClient:
+    """Paginators from ``pages``; every other call is recorded."""
+
+    def __init__(self, pages=None, results=None):
+        self.pages, self.results, self.calls = pages or {}, results or {}, []
+        self.exceptions = type(
+            "E",
+            (),
+            {
+                "NoSuchBucket": Missing,
+                "RepositoryNotFoundException": Missing,
+                "ParameterNotFound": Missing,
+                "ResourceNotFoundException": Missing,
+            },
+        )
+
+    def get_paginator(self, name):
+        return Paginator(self.pages[name])
+
+    def __getattr__(self, name):
+        def call(**kwargs):
+            self.calls.append((name, kwargs))
+            result = self.results.get(name)
+            if isinstance(result, Exception):
+                raise result
+            return result(**kwargs) if callable(result) else result
+
+        return call
+
+
+def test_repositories_are_emptied_by_unique_digest():
+    def images(repositoryName):
+        if repositoryName.endswith("compiler"):
+            raise Missing()
+        return [{"imageIds": [{"imageDigest": f"sha256:{i % 150}"} for i in range(300)]}]
+
+    ecr = FakeClient({"list_images": images})
+    assert teardown.empty_repositories(ecr, log=lambda _: None) == 150
+    deleted = [len(kwargs["imageIds"]) for name, kwargs in ecr.calls]
+    assert deleted == [100, 50]
+
+
+def test_buckets_lose_every_version_and_delete_marker():
+    versions = [{"Key": f"k{i}", "VersionId": str(i)} for i in range(1500)]
+    s3 = FakeClient(
+        {"list_object_versions": [{"Versions": versions, "DeleteMarkers": versions[:10]}]}
+    )
+    assert teardown.empty_bucket(s3, "b", log=lambda _: None) == 1510
+    assert [len(k["Delete"]["Objects"]) for _, k in s3.calls] == [1000, 510]
+
+
+def test_release_task_definitions_are_deregistered_then_deleted():
+    def listing(familyPrefix, status):
+        assert familyPrefix == "cmpe273-optimizer-staging"
+        return [{"taskDefinitionArns": [f"{status}-{i}" for i in range(6)]}]
+
+    ecs = FakeClient({"list_task_definitions": listing})
+    assert teardown.remove_task_definitions(ecs, "cmpe273-optimizer-staging", log=print) == 12
+    names = [name for name, _ in ecs.calls]
+    assert names.count("deregister_task_definition") == 6
+    assert names.count("delete_task_definitions") == 2
+
+
+def test_only_the_projects_manual_snapshots_are_deleted():
+    rds = FakeClient(
+        {
+            "describe_db_snapshots": [
+                {
+                    "DBSnapshots": [
+                        {"DBSnapshotIdentifier": "cmpe273-optimizer-staging-1"},
+                        {"DBSnapshotIdentifier": "other", "DBInstanceIdentifier": "other-db"},
+                        {
+                            "DBSnapshotIdentifier": "x",
+                            "DBInstanceIdentifier": "cmpe273-optimizer-staging",
+                        },
+                    ]
+                }
+            ]
+        }
+    )
+    removed = teardown.delete_manual_snapshots(rds, "cmpe273-optimizer-staging", log=print)
+    assert removed == ["cmpe273-optimizer-staging-1", "x"]
+
+
+class FakeSession:
+    def __init__(self, clients):
+        self.clients = clients
+
+    def client(self, name):
+        return self.clients[name]
+
+
+def test_leftovers_skip_pending_key_deletions_and_the_kept_state():
+    key = "arn:aws:kms:us-west-2:1:key/abc"
+    tagged = [
+        key,
+        "arn:aws:s3:::state-bucket",
+        "arn:aws:dynamodb:us-west-2:1:table/locks",
+        "arn:aws:s3:::cmpe273-optimizer-evidence-1-us-west-2",
+    ]
+    empty = {"describe_log_groups": [{"logGroups": []}]}
+    session = FakeSession(
+        {
+            "resourcegroupstaggingapi": FakeClient(
+                {
+                    "get_resources": [
+                        {"ResourceTagMappingList": [{"ResourceARN": a} for a in tagged]}
+                    ]
+                }
+            ),
+            "kms": FakeClient(
+                results={
+                    "describe_key": lambda KeyId: {"KeyMetadata": {"KeyState": "PendingDeletion"}}
+                }
+            ),
+            "ecr": FakeClient({"describe_repositories": [{"repositories": []}]}),
+            "ssm": FakeClient(
+                {
+                    "get_parameters_by_path": [
+                        {"Parameters": [{"Name": "/cmpe273-optimizer/staging/release"}]}
+                    ]
+                }
+            ),
+            "logs": FakeClient(empty),
+            "rds": FakeClient({"describe_db_snapshots": [{"DBSnapshots": []}]}),
+        }
+    )
+    found = teardown.leftovers(session, {"bucket": "state-bucket", "dynamodb_table": "locks"})
+    assert found == {
+        "tagged": ["arn:aws:s3:::cmpe273-optimizer-evidence-1-us-west-2"],
+        "ssm_parameters": ["/cmpe273-optimizer/staging/release"],
+    }
+
+
+def test_destroy_all_and_leftovers_are_launcher_commands():
+    assert {"destroy-all", "leftovers"} <= set(infra.COMMANDS)

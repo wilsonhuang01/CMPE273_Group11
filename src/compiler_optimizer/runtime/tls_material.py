@@ -7,6 +7,7 @@ the matching path variable:
 
 - ``RPC_TLS_CERT_PEM`` / ``RPC_TLS_KEY_PEM`` -> ``RPC_TLS_CERT`` / ``RPC_TLS_KEY``
 - ``COORDINATOR_CA_PEM`` -> ``COORDINATOR_CA``
+- ``WEB_OPTIMIZER_CA_PEM`` -> ``WEB_OPTIMIZER_CA`` (the web adapter trusting the coordinator)
 - ``AGENT_CA_PEM`` -> ``AGENT_CA_DIRECTORY``. The agent client trusts ``<role>.crt``
   per agent, so the internal CA is written once for each role.
 
@@ -21,6 +22,7 @@ PEM_PATHS = {
     "RPC_TLS_CERT_PEM": ("RPC_TLS_CERT", "server.crt", 0o644),
     "RPC_TLS_KEY_PEM": ("RPC_TLS_KEY", "server.key", 0o600),
     "COORDINATOR_CA_PEM": ("COORDINATOR_CA", "coordinator-ca.crt", 0o644),
+    "WEB_OPTIMIZER_CA_PEM": ("WEB_OPTIMIZER_CA", "web-optimizer-ca.crt", 0o644),
 }
 MAX_PEM_BYTES = 64 * 1024
 

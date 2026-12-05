@@ -118,6 +118,9 @@ schema-safe rollback.
 client endpoint, the EC2 worker fleet, CloudWatch monitoring and operations, and the
 fault/scaling acceptance runs. The [AWS setup guide](aws-setup-guide.html) lists every
 first-time step that needs an AWS account, a domain or GitHub settings.
+[The web frontend on AWS](aws-web-frontend.md) covers the public browser frontend
+(load balancer, WAF rate limit, EFS ledger, capability record) and
+`./project infra destroy-all`, which removes the whole deployment.
 
 [Local website demo specification](website-demo.md) defines W01: the initial
 bundled example, browser journey, result evidence and capability limits. The

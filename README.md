@@ -53,6 +53,9 @@ workers own Docker execution and return fenced results over RPC.
 environments as Terraform; `./project infra up --env staging` provisions the private
 network, roles, keys, secrets and budgets after showing a saved plan, and
 `./project infra down --env staging` tears it down.
+The [web frontend on AWS](docs/aws-web-frontend.md) serves the browser workspace from the
+same release behind HTTPS, and `./project infra destroy-all` removes every environment,
+the release stack and what they leave outside Terraform.
 
 [Image releases](docs/releases.md) build each `vX.Y.Z` tag natively for amd64 and arm64,
 push digest-pinned images to Amazon ECR through GitHub OIDC, gate on scans and native

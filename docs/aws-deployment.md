@@ -45,6 +45,9 @@ everything that needs an account, a domain or GitHub settings, is in
   registers revisions with the promoted digest, waits for every rollout to finish, and
   checks that every coordinator target passes the load balancer health check.
 
+The browser frontend runs as one more ECS service (`web`); see
+[the web frontend on AWS](aws-web-frontend.md).
+
 ## Worker hosts on EC2 (U)
 
 [workers.tf](../infra/aws/environment/workers.tf), [worker-user-data.sh.tftpl](../infra/aws/environment/templates/worker-user-data.sh.tftpl)
@@ -102,8 +105,8 @@ everything that needs an account, a domain or GitHub settings, is in
 
 - **Operations** (`./project ops <command> --env <env>`): `status`, `trace --task-id`
   (submission to final decision and worker evidence, through Logs Insights), `snapshot`,
-  `restore-check`, `replace-worker`, `refresh-workers`, `preserve-evidence`, `smoke`
-  and `alarm-test`.
+  `restore-check`, `replace-worker`, `refresh-workers`, `preserve-evidence`, `smoke`,
+  `alarm-test` and `web-capability`.
 - **Backups and restore.** RDS automated backups (`backup_retention_days`) with
   point-in-time restore. S3 versioning, plus Object Lock in production. Artifacts are
   content-addressed and never overwritten or expired while live, so a restored database
@@ -115,7 +118,8 @@ everything that needs an account, a domain or GitHub settings, is in
   `preserve-evidence`, acceptance runs and cloud evaluations write to `<env>/...` there.
 - **Runbooks.** Credential rotation: `./project infra rotate --secret broker|cache|database|tls|all`.
   Deployment rollback: `./project release rollback` then `deploy`. Worker replacement:
-  `ops replace-worker`. Cleanup: `ops preserve-evidence`, then `./project infra down`.
+  `ops replace-worker`. Cleanup: `ops preserve-evidence`, then `./project infra down`, or
+`./project infra destroy-all` to remove the whole deployment.
 
 ## Failover, scaling and cloud performance (W)
 

@@ -44,7 +44,7 @@ Committed, reviewable settings live in [`infra/aws/config`](../infra/aws/config)
 | Broker | mq.t3.micro, single instance | mq.t3.micro, single instance | mq.m5.large, single instance |
 | Cache | 1 × cache.t4g.micro | 1 × cache.t4g.micro | 2 × cache.t4g.small, Multi-AZ |
 | Monthly budget | $100 | $160 | $650 |
-| Expires | 2026-12-31 | 2026-12-31 | never |
+| Expires | 2026-12-31 | 2027-01-31 | never |
 
 These are the approximate baseline costs of this foundation alone in us-west-2, at
 list prices. Check them with the AWS Pricing Calculator before relying on them:

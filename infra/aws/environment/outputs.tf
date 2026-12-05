@@ -3,6 +3,9 @@
 # retained-data behavior alongside the network and identity references.
 
 locals {
+  # Every ECS service: rolled by `./project release deploy`, restarted after TLS rotation.
+  ecs_service_names = concat(sort(keys(local.control_services)), local.web_enabled ? ["web"] : [])
+
   environment_config = {
     schema_version = 3
     project        = var.project
@@ -94,13 +97,27 @@ locals {
     # `./project acceptance` instead of hard-coding names.
     control_plane = {
       cluster          = aws_ecs_cluster.main.name
-      services         = sort(keys(local.control_services))
+      services         = local.ecs_service_names
       namespace        = local.namespace
       coordinator_rpc  = local.coordinator_rpc
       api_endpoint     = local.api_enabled ? "${var.api_domain_name}:443" : ""
       target_group_arn = local.api_enabled ? aws_lb_target_group.api[0].arn : ""
-      log_groups       = { for k, g in aws_cloudwatch_log_group.service : k => g.name }
-      release_ready    = local.release_ready
+      log_groups = merge(
+        { for k, g in aws_cloudwatch_log_group.service : k => g.name },
+        local.web_enabled ? { web = aws_cloudwatch_log_group.web[0].name } : {},
+      )
+      release_ready = local.release_ready
+    }
+    # The browser frontend (web.tf); empty values when web_domain_name is unset.
+    web = {
+      url                  = local.web_enabled ? "https://${var.web_domain_name}" : ""
+      service              = local.web_enabled ? "web" : ""
+      target_group_arn     = local.web_enabled ? aws_lb_target_group.web[0].arn : ""
+      load_balancer_dns    = local.web_enabled ? aws_lb.web[0].dns_name : ""
+      capability_parameter = local.web_enabled ? aws_ssm_parameter.web_capability[0].name : ""
+      coordinator_endpoint = local.coordinator_rpc
+      allowed_cidrs        = local.web_enabled ? var.web_allowed_cidrs : []
+      rate_limit           = local.web_enabled ? var.web_rate_limit : 0
     }
     workers = {
       auto_scaling_group = aws_autoscaling_group.worker.name
@@ -155,7 +172,7 @@ output "internal_tls" {
       agents      = [for role in local.agent_roles : "${role}.${local.namespace}"]
     }
     cluster  = aws_ecs_cluster.main.name
-    services = sort(keys(local.control_services))
+    services = local.ecs_service_names
   }
 }
 

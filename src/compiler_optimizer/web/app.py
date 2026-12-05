@@ -88,6 +88,9 @@ def create_app(adapter=None):
     @app.middleware("http")
     async def boundary(request, call_next):
         nonlocal active
+        if request.url.path == "/healthz":
+            # Liveness for load balancers and ECS: never queued behind the RPC limit.
+            return await call_next(request)
         if active >= 8:
             response = error_response(APIError(429, "rate_limited", retryable=True), request)
             response.headers["Cache-Control"] = "no-store"
@@ -153,6 +156,11 @@ def create_app(adapter=None):
         return index()
 
     app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), name="static")
+
+    @app.get("/healthz")
+    def healthy():
+        # The process serves HTTP. Readiness (backend, ledger, capability) is /readyz.
+        return {"schema_version": 1, "alive": True}
 
     @app.get("/readyz")
     def ready():

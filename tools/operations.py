@@ -17,6 +17,8 @@ the endpoint as a client would.
                      before an environment is torn down
   smoke              authenticated submit/wait/download through the public endpoint
   alarm-test         force one alarm into ALARM to prove notifications arrive
+  web-capability     run `smoke`, then publish the observed native capability that enables
+                     submissions in the web frontend (--withdraw disables them again)
 """
 
 import argparse
@@ -141,6 +143,7 @@ def status(env):
             for i in (group[0]["Instances"] if group else [])
         ],
         "alarms": sorted(a["AlarmName"] for a in alarms),
+        "web": (env.config.get("web") or {}).get("url") or None,
     }
 
 
@@ -501,6 +504,97 @@ def smoke(env, *, package=SMOKE_PACKAGE, wait_seconds=900):
     return result
 
 
+# --- web frontend capability ------------------------------------------------------------------
+
+WEB_CAPABILITY_PENDING = "pending: run ./project ops web-capability"
+
+
+def web_settings(env):
+    web = env.config.get("web") or {}
+    if not web.get("capability_parameter"):
+        raise OpsError(
+            f"{env.name} has no web frontend; set web_domain_name and web_hosted_zone_id in "
+            "the local tfvars and re-apply"
+        )
+    return web
+
+
+def web_capability_record(env, smoke_result, release, checked_at=None):
+    """The adapter's capability record, built only from what an end-to-end task proved.
+
+    The web adapter enables submissions only when the record names its own coordinator
+    endpoint with TLS, readiness with execution enabled, and native C17 execution on the
+    environment's worker target (compiler_optimizer.web.adapter.Adapter.capability).
+    """
+    if smoke_result.get("health") != "SERVING":
+        raise OpsError(f"coordinator is not SERVING: {smoke_result.get('health')}")
+    if smoke_result.get("status") != "completed":
+        raise OpsError(f"smoke task did not complete: {smoke_result.get('status')}")
+    if not release:
+        raise OpsError(f"nothing is deployed to {env.name}")
+    checked = (checked_at or now()).isoformat()
+    target = env.config["workers"]["target"]
+    return {
+        "schema_version": 1,
+        "kind": "observed_cloud_backend",
+        "environment": env.name,
+        "scope": f"AWS {env.name}: one authenticated end-to-end task through the client API",
+        "release": release["version"],
+        "source_revision": release["source_revision"],
+        "configuration": {
+            "coordinator_endpoint": web_settings(env)["coordinator_endpoint"],
+            "tls": True,
+            "execution_backend": "remote",
+        },
+        "readiness": {
+            "checked_at": checked,
+            "response": {
+                "service": "coordinator",
+                "infrastructure_ready": True,
+                "execution_enabled": True,
+            },
+        },
+        "native_capability": {
+            "checked_at": checked,
+            "target": target,
+            "native_execution": True,
+            "compiler": {
+                "language": "c17",
+                "target": target,
+                "image_digest": release["images"]["compiler"].rsplit("@", 1)[-1],
+            },
+        },
+        "smoke": {k: smoke_result.get(k) for k in ("task_id", "status", "seconds")},
+    }
+
+
+def publish_web_capability(env, *, withdraw=False, run_smoke=smoke):
+    """Store the record (or the placeholder) and restart the web task so it reads it."""
+    web = web_settings(env)
+    if withdraw:
+        value, record = WEB_CAPABILITY_PENDING, None
+    else:
+        record = web_capability_record(env, run_smoke(env), env.release())
+        value = json.dumps(record, separators=(",", ":"), sort_keys=True)
+        if len(value) > 4096:
+            raise OpsError("capability record exceeds the SSM standard parameter size")
+        write_record(OPS / env.name / f"web-capability-{stamp()}.json", record)
+    env.client("ssm").put_parameter(
+        Name=web["capability_parameter"], Value=value, Type="String", Overwrite=True
+    )
+    env.client("ecs").update_service(
+        cluster=env.config["control_plane"]["cluster"],
+        service=web["service"],
+        forceNewDeployment=True,
+    )
+    return {
+        "parameter": web["capability_parameter"],
+        "submissions": "disabled" if withdraw else "enabled",
+        "url": web["url"],
+        "record": record,
+    }
+
+
 # --- alarms ------------------------------------------------------------------------------------
 
 
@@ -537,6 +631,7 @@ def main(argv=None):
             "preserve-evidence",
             "smoke",
             "alarm-test",
+            "web-capability",
         ),
     )
     parser.add_argument("--env", choices=ENVIRONMENTS, default="staging")
@@ -549,6 +644,9 @@ def main(argv=None):
     parser.add_argument("--output", help="preserve-evidence: local directory")
     parser.add_argument("--no-upload", action="store_true")
     parser.add_argument("--alarm", help="alarm-test: alarm name (default <env>-queue-age)")
+    parser.add_argument(
+        "--withdraw", action="store_true", help="web-capability: disable web submissions"
+    )
     args = parser.parse_args(argv)
     try:
         env = Environment(args.env)
@@ -577,6 +675,8 @@ def main(argv=None):
             result = preserve_evidence(env, args.task_id, output, upload=not args.no_upload)
         elif args.command == "smoke":
             result = smoke(env)
+        elif args.command == "web-capability":
+            result = publish_web_capability(env, withdraw=args.withdraw)
         else:
             result = alarm_test(env, args.alarm)
     except OpsError as error:

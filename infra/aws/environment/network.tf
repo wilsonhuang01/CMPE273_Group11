@@ -56,7 +56,7 @@ locals {
 # --- Optional NAT egress -----------------------------------------------------
 
 resource "aws_internet_gateway" "main" {
-  count  = var.enable_nat_gateway || local.api_enabled ? 1 : 0
+  count  = var.enable_nat_gateway || local.public_ingress ? 1 : 0
   vpc_id = aws_vpc.main.id
   tags   = { Name = local.name }
 }
@@ -71,7 +71,7 @@ resource "aws_subnet" "public" {
 }
 
 resource "aws_route_table" "public" {
-  count  = var.enable_nat_gateway || local.api_enabled ? 1 : 0
+  count  = var.enable_nat_gateway || local.public_ingress ? 1 : 0
   vpc_id = aws_vpc.main.id
   route {
     cidr_block = "0.0.0.0/0"
@@ -88,7 +88,7 @@ resource "aws_route_table_association" "public" {
 
 # Load balancer subnets, one per availability zone (/20 blocks 13-15).
 resource "aws_subnet" "ingress" {
-  for_each                = local.api_enabled ? { for index, az in local.azs : tostring(index) => az } : {}
+  for_each                = local.public_ingress ? { for index, az in local.azs : tostring(index) => az } : {}
   vpc_id                  = aws_vpc.main.id
   availability_zone       = each.value
   cidr_block              = cidrsubnet(var.vpc_cidr, local.subnet_bits, 13 + tonumber(each.key))

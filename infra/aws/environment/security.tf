@@ -1,5 +1,6 @@
 # Security groups mirror the Compose topology. No group accepts traffic from outside
-# the VPC; client ingress (transfer/submission API) is added with the control plane (T).
+# the VPC; client ingress (transfer/submission API) is added with the control plane (T),
+# and browser ingress reaches the web group only through its load balancer (web.tf).
 
 locals {
   ports = {
@@ -9,7 +10,7 @@ locals {
     redis  = 6379  # ElastiCache (in-transit encryption)
     pg     = 5432  # RDS PostgreSQL
   }
-  workload_groups = toset(["coordinator", "scheduler", "agents", "worker", "monitoring"])
+  workload_groups = toset(["coordinator", "scheduler", "agents", "worker", "monitoring", "web"])
 }
 
 resource "aws_security_group" "workload" {
@@ -42,7 +43,7 @@ resource "aws_security_group" "endpoints" {
 locals {
   ingress = concat(
     [
-      for source in ["scheduler", "worker"] :
+      for source in ["scheduler", "worker", "web"] :
       { key = "coordinator-grpc-from-${source}", target = "coordinator", source = source, port = local.ports.grpc }
     ],
     [{ key = "agents-grpc-from-coordinator", target = "agents", source = "coordinator", port = local.ports.grpc }],
