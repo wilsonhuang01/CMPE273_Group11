@@ -41,7 +41,7 @@ Committed, reviewable settings live in [`infra/aws/config`](../infra/aws/config)
 | Data protection | destroy | destroy | retain |
 | Log / artifact / evidence retention (days) | 7 / 7 / 30 | 14 / 14 / 90 | 90 / 90 / 731 |
 | Database | db.t4g.micro, single-AZ, 1-day backups | db.t4g.micro, single-AZ, 3-day backups | db.t4g.small, Multi-AZ, 14-day backups |
-| Broker | mq.t3.micro, single instance | mq.t3.micro, single instance | mq.m5.large, single instance |
+| Broker | mq.m7g.medium, single instance | mq.m7g.medium, single instance | mq.m5.large, single instance |
 | Cache | 1 × cache.t4g.micro | 1 × cache.t4g.micro | 2 × cache.t4g.small, Multi-AZ |
 | Monthly budget | $100 | $160 | $650 |
 | Expires | 2026-12-31 | 2027-01-31 | never |
@@ -53,12 +53,13 @@ about $40/month for dev (mostly the NAT gateway), about $80/month for staging
 in two AZs). Each environment also pays about $3/month for KMS keys and $2/month
 for secrets.
 
-The data services add roughly $50/month to dev and to staging (broker about $26,
+The data services add roughly $125/month to dev and to staging (broker about $100,
 database about $14, cache about $10). Production adds about $300/month: the mq.m5.large
 broker is about $210, the Multi-AZ database about $52 and the two cache nodes about $38.
 S3, Lambda and the extra secret cost little at this scale. The budgets were raised to
 match. For a highly available broker, set `broker.deployment_mode` to `CLUSTER_MULTI_AZ`
-(three brokers at roughly three times the cost). The mq.t3 family can't be clustered.
+(three brokers at roughly three times the cost). Amazon MQ no longer offers mq.t3 for
+RabbitMQ; mq.m7g.medium (about $100/month in us-west-2, single instance) is the smallest size.
 
 Terraform checks these rules at plan time, before anything changes. Private
 subnets without NAT must have the ECR, Logs and Secrets Manager endpoints. Worker

@@ -445,15 +445,15 @@ To remove those too, at the very end of the project:</p>
   <tr><th>Item</th><th>Staging per day</th></tr>
   <tr><td>Interface endpoints (11 × 1 AZ)</td><td>~$2.70</td></tr>
   <tr><td>RDS db.t4g.micro single-AZ + 20 GB</td><td>~$0.50</td></tr>
-  <tr><td>Amazon MQ mq.t3.micro single instance</td><td>~$0.70</td></tr>
+  <tr><td>Amazon MQ mq.m7g.medium single instance</td><td>~$3.30</td></tr>
   <tr><td>ElastiCache t4g.micro</td><td>~$0.40</td></tr>
   <tr><td>Load balancer</td><td>~$0.60</td></tr>
   <tr><td>Fargate: 8 small ARM tasks</td><td>~$1.80</td></tr>
   <tr><td>EC2 workers: 2 × c7g.large</td><td>~$3.50</td></tr>
   <tr><td>CloudWatch, KMS, Secrets, S3</td><td>~$0.50</td></tr>
-  <tr><th>Total</th><th>≈ $11/day (≈ $9 with one worker)</th></tr>
+  <tr><th>Total</th><th>≈ $14/day (≈ $12 with one worker)</th></tr>
 </table>
-<p>These are estimates from list prices, not measured. The budgets in the tfvars are dev $220, staging $340 and production $1,100 per month.
+<p>These are estimates from list prices, not measured. The budgets in the tfvars are dev $220, staging $420 and production $1,100 per month.
 Use <code>acceptance cost</code> for real numbers.</p>
 
 <h2 class="part" id="trouble">Troubleshooting</h2>

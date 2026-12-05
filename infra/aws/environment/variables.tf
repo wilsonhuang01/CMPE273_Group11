@@ -201,7 +201,7 @@ variable "broker" {
     instance_type   = string
     deployment_mode = string
   })
-  default     = { instance_type = "mq.t3.micro", deployment_mode = "SINGLE_INSTANCE" }
+  default     = { instance_type = "mq.m7g.medium", deployment_mode = "SINGLE_INSTANCE" }
   description = "Amazon MQ for RabbitMQ broker size and topology."
   validation {
     condition = (

@@ -140,7 +140,7 @@ To remove only part of it:
 
 The control plane, data services, endpoints and one c7g.large worker cost about
 $250–300/month while running. The frontend adds about $16 (load balancer), $9 (the
-Fargate task), $6 (WAF) and a few cents (EFS). The staging budget is $340/month. Run
+Fargate task), $6 (WAF) and a few cents (EFS). The staging budget is $420/month (the Amazon MQ broker alone is about $100). Run
 `destroy-all` when you are not using it.
 
 ## Limits

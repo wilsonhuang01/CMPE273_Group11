@@ -3,7 +3,7 @@
 # coordinator, scheduler and worker security groups.
 
 locals {
-  rabbitmq_version = "3.13" # Amazon MQ's RabbitMQ 3 line; runs on mq.t3 and mq.m5.
+  rabbitmq_version = "3.13" # Amazon MQ's RabbitMQ 3 line; runs on mq.m5 and mq.m7g (mq.t3 is no longer offered).
   rabbitmq_user    = "optimizer"
   valkey_version   = "8.0"
 }
