@@ -542,7 +542,7 @@ def web_capability_record(env, smoke_result, release, checked_at=None):
         "release": release["version"],
         "source_revision": release["source_revision"],
         "configuration": {
-            "coordinator_endpoint": web_settings(env)["coordinator_endpoint"],
+            "coordinator_endpoint": env.config["control_plane"]["coordinator_rpc"],
             "tls": True,
             "execution_backend": "remote",
         },
@@ -584,7 +584,7 @@ def publish_web_capability(env, *, withdraw=False, run_smoke=smoke):
     )
     env.client("ecs").update_service(
         cluster=env.config["control_plane"]["cluster"],
-        service=web["service"],
+        service="web",
         forceNewDeployment=True,
     )
     return {

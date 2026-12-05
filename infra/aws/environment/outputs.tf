@@ -108,16 +108,11 @@ locals {
       )
       release_ready = local.release_ready
     }
-    # The browser frontend (web.tf); empty values when web_domain_name is unset.
+    # The browser frontend (web.tf; ECS service "web"), empty when web_domain_name is
+    # unset. Kept minimal: the whole document must stay under SSM's 8,192 characters.
     web = {
       url                  = local.web_enabled ? "https://${var.web_domain_name}" : ""
-      service              = local.web_enabled ? "web" : ""
-      target_group_arn     = local.web_enabled ? aws_lb_target_group.web[0].arn : ""
-      load_balancer_dns    = local.web_enabled ? aws_lb.web[0].dns_name : ""
       capability_parameter = local.web_enabled ? aws_ssm_parameter.web_capability[0].name : ""
-      coordinator_endpoint = local.coordinator_rpc
-      allowed_cidrs        = local.web_enabled ? var.web_allowed_cidrs : []
-      rate_limit           = local.web_enabled ? var.web_rate_limit : 0
     }
     workers = {
       auto_scaling_group = aws_autoscaling_group.worker.name

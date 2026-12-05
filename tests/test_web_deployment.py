@@ -163,13 +163,14 @@ def test_web_settings_are_personal_and_optional(tmp_path):
 
 
 CONFIG = {
-    "control_plane": {"cluster": "cmpe273-optimizer-staging"},
+    "control_plane": {
+        "cluster": "cmpe273-optimizer-staging",
+        "coordinator_rpc": "coordinator.staging.cmpe273-optimizer.internal:50051",
+    },
     "workers": {"target": "linux-aarch64"},
     "web": {
         "url": "https://optimizer.example.com",
-        "service": "web",
         "capability_parameter": "/cmpe273-optimizer/staging/web-capability",
-        "coordinator_endpoint": "coordinator.staging.cmpe273-optimizer.internal:50051",
     },
 }
 RELEASE = {
@@ -216,7 +217,9 @@ def test_published_record_enables_the_real_adapter(tmp_path, monkeypatch):
     }
     record = tmp_path / "record.json"
     record.write_text(put["Value"])
-    settings = Settings(endpoint=CONFIG["web"]["coordinator_endpoint"], tls=True, capability=record)
+    settings = Settings(
+        endpoint=CONFIG["control_plane"]["coordinator_rpc"], tls=True, capability=record
+    )
     assert Adapter(settings).capability() == "linux-aarch64"
     # The record is bound to its endpoint: another coordinator does not inherit it.
     other = Settings(endpoint="127.0.0.1:50052", tls=True, capability=record)
@@ -397,3 +400,13 @@ def test_leftovers_skip_pending_key_deletions_and_the_kept_state():
 
 def test_destroy_all_and_leftovers_are_launcher_commands():
     assert {"destroy-all", "leftovers"} <= set(infra.COMMANDS)
+
+
+def test_published_environment_document_leaves_room_under_the_ssm_limit():
+    # Measured 8,430 characters with a larger web section; SSM allows 8,192.
+    text = terraform("outputs.tf")
+    start = text.index("    web = {")
+    web = text[start : text.index("\n    }", start)]
+    assert "url" in web and "capability_parameter" in web
+    for removed in ("target_group_arn", "load_balancer_dns", "allowed_cidrs", "rate_limit"):
+        assert removed not in web
