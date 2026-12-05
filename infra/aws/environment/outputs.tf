@@ -36,8 +36,7 @@ locals {
       data    = aws_kms_key.data.arn
       logs    = aws_kms_key.logs.arn
     }
-    secrets          = { for k, s in aws_secretsmanager_secret.service : k => s.arn }
-    workload_secrets = local.workload_secrets
+    secrets = { for k, s in aws_secretsmanager_secret.service : k => s.arn }
     capacity = {
       worker_architecture   = var.worker_architecture
       worker_instance_types = var.worker_instance_types
