@@ -440,3 +440,9 @@ variable "web_task_size" {
   default     = { cpu = 256, memory = 512 }
   description = "Fargate CPU units and MiB for the single frontend task."
 }
+
+variable "credentials_seeded" {
+  type        = bool
+  default     = false
+  description = "Set by `./project infra`: the broker and cache secrets have values, so their rotation can be configured."
+}

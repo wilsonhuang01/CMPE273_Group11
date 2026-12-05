@@ -155,6 +155,9 @@ resource "aws_autoscaling_group" "worker" {
   desired_capacity          = local.release_ready ? var.worker_capacity.desired : 0
   health_check_type         = "EC2"
   health_check_grace_period = 900
+  # Workers become healthy only after `./project infra up` activates credentials, which
+  # happens after the apply; the launch lifecycle hook, not Terraform, gates readiness.
+  wait_for_capacity_timeout = "0"
   default_instance_warmup   = 300
   capacity_rebalance        = false
   enabled_metrics = [

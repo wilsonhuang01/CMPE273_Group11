@@ -281,10 +281,13 @@ resource "aws_lambda_permission" "rotation" {
 }
 
 resource "aws_secretsmanager_secret_rotation" "service" {
-  for_each = {
+  # Secrets Manager tests a new rotation setup against the secret's AWSCURRENT value even
+  # without rotating, so rotation is configured only once `./project infra up` has seeded
+  # the secrets (credentials_seeded); on a new environment that is a second, small apply.
+  for_each = var.credentials_seeded ? {
     rabbitmq-password = "rotate-rabbitmq"
     redis-auth-token  = "rotate-redis"
-  }
+  } : {}
   secret_id           = aws_secretsmanager_secret.service[each.key].id
   rotation_lambda_arn = aws_lambda_function.function[each.value].arn
   # `./project infra up` seeds and applies the first value, then rotates; a rotation

@@ -305,3 +305,35 @@ def test_production_data_services_are_redundant_and_retained():
         settings = json.loads((ROOT / f"infra/aws/config/{environment}.tfvars.json").read_text())
         assert 1 <= settings["rotation_days"] <= 365
         assert settings["database"]["rotation_days"] <= 90
+
+
+# --- First apply of a new environment ----------------------------------------------------
+
+
+class SeedState:
+    class exceptions:
+        ResourceNotFoundException = type("NotFound", (Exception,), {})
+
+    def __init__(self, stages):
+        self.stages = stages
+
+    def describe_secret(self, SecretId):
+        name = SecretId.rsplit("/", 1)[-1]
+        if name not in self.stages:
+            raise self.exceptions.ResourceNotFoundException(SecretId)
+        return {"VersionIdsToStages": self.stages[name]}
+
+
+def test_rotation_is_configured_only_once_the_secrets_have_values():
+    current = {"v1": ["AWSCURRENT"]}
+    assert not infra.credentials_seeded(SeedState({}), "staging")
+    assert not infra.credentials_seeded(
+        SeedState({"rabbitmq-password": current, "redis-auth-token": {}}), "staging"
+    )
+    assert infra.credentials_seeded(
+        SeedState({"rabbitmq-password": current, "redis-auth-token": current}), "staging"
+    )
+    rotation = (ROOT / "infra/aws/environment/rotation.tf").read_text()
+    assert "for_each = var.credentials_seeded ?" in rotation
+    workers = (ROOT / "infra/aws/environment/workers.tf").read_text()
+    assert 'wait_for_capacity_timeout = "0"' in workers

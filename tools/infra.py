@@ -496,8 +496,29 @@ def prepare(environment, packages=True):
         print(f"{environment}: release images from /{PROJECT}/{environment}/release")
     else:
         print(f"{environment}: no release promoted yet; services and workers stay at zero")
-    files = [*files, release_images_argument(images)]
+    seeded = credentials_seeded(session.client("secretsmanager"), environment)
+    files = [
+        *files,
+        release_images_argument(images),
+        f"-var=credentials_seeded={str(seeded).lower()}",
+    ]
     return settings, files, session
+
+
+ROTATING_SECRETS = ("rabbitmq-password", "redis-auth-token")
+
+
+def credentials_seeded(client, environment):
+    """Whether the rotating secrets have a current value (rotation can then be configured)."""
+    for name in ROTATING_SECRETS:
+        try:
+            description = client.describe_secret(SecretId=f"{PROJECT}/{environment}/{name}")
+        except client.exceptions.ResourceNotFoundException:
+            return False
+        stages = description.get("VersionIdsToStages", {})
+        if not any("AWSCURRENT" in labels for labels in stages.values()):
+            return False
+    return True
 
 
 def write_plan(environment, files, destroy=False):
@@ -692,7 +713,18 @@ def cmd_up(args):
         return
     terraform(["apply", "-input=false", str(plan)], STACK)
     plan.unlink(missing_ok=True)
-    activate_credentials(session)
+
+    def configure_rotation():
+        """A new environment's secrets were empty at plan time: add rotation now."""
+        if "-var=credentials_seeded=false" not in files:
+            return
+        print("Credentials seeded; configuring their rotation")
+        seeded = [f for f in files if f != "-var=credentials_seeded=false"]
+        second = write_plan(args.env, [*seeded, "-var=credentials_seeded=true"])
+        terraform(["apply", "-input=false", str(second)], STACK)
+        second.unlink(missing_ok=True)
+
+    activate_credentials(session, configure_rotation)
     print(f"READY: {args.env} infrastructure. References: ./project infra output --env {args.env}")
     print(f"Check the managed services with: ./project infra validate --env {args.env}")
 
@@ -701,14 +733,21 @@ def admin_outputs():
     return json.loads(terraform(["output", "-json", "data_services_admin"], STACK, capture=True))
 
 
-def activate_credentials(session):
-    """Seed empty secrets, then put the broker and cache credentials into service."""
+def activate_credentials(session, configure_rotation=None):
+    """Seed empty secrets, then put the broker and cache credentials into service.
+
+    ``configure_rotation`` runs once the secrets have values and before the first
+    rotation (rotation can only be configured on a secret that has a current value).
+    """
     secrets = session.client("secretsmanager")
     admin = admin_outputs()
     names = json.loads(terraform(["output", "-json", "secret_names"], STACK, capture=True))
     seed_secrets(secrets, [name for name in names if name != admin["broker_secret"]])
     bootstrap = terraform(["output", "-raw", "broker_bootstrap_password"], STACK, capture=True)
-    if seed_broker_secret(secrets, admin["broker_secret"], admin["broker_user"], bootstrap):
+    in_use = seed_broker_secret(secrets, admin["broker_secret"], admin["broker_user"], bootstrap)
+    if configure_rotation:
+        configure_rotation()
+    if in_use:
         # Two rotations: the first moves clients to the alternate user, the second
         # replaces the bootstrap password that Terraform state still holds.
         for _ in range(2):
