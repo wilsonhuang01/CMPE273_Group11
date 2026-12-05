@@ -40,7 +40,7 @@ from compiler_optimizer.storage.errors import ConflictError, StateError, Unavail
 
 BASELINE_VERSION = 12  # postgres.sql reproduces SQLite schema version 12.
 # Each later version is one SQL file, applied in order inside the migration transaction.
-MIGRATIONS = {13: "postgres_dispatch.sql"}
+MIGRATIONS = {13: "postgres_dispatch.sql", 14: "bedrock_settings.sql"}
 SCHEMA_VERSION = max(MIGRATIONS)
 _INSERT_OR_IGNORE = re.compile(r"^\s*INSERT\s+OR\s+IGNORE\s+INTO\b", re.IGNORECASE)
 _SCHEMA_NAME = re.compile(r"[a-z_][a-z0-9_]{0,62}")

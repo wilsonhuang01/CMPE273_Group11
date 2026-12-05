@@ -2,6 +2,7 @@
 
 import json
 
+from compiler_optimizer.shared.bedrock_compatibility import validate_pinned_bedrock_model
 from compiler_optimizer.shared.benchmarking import BenchmarkPlan
 from compiler_optimizer.shared.manifest import require
 from compiler_optimizer.shared.recovery import RecoveryPolicy
@@ -30,7 +31,7 @@ def validate_workflow(value):
         isinstance(value, dict)
         and expected - {"execution_backend", "agent_backend"}
         <= set(value)
-        <= expected | {"debate_policy", "website_task"},
+        <= expected | {"debate_policy", "website_task", "bedrock_model_id"},
         "invalid workflow",
     )
     require(
@@ -40,6 +41,11 @@ def validate_workflow(value):
         type(value["schema_version"]) is int and value["schema_version"] == 1, "workflow version"
     )
     require(value.get("agent_backend", "local") in {"local", "rpc"}, "invalid agent backend")
+    validate_pinned_bedrock_model(value.get("bedrock_model_id", ""))
+    require(
+        not value.get("bedrock_model_id") or value.get("agent_backend") == "rpc",
+        "Bedrock model selection requires RPC agents",
+    )
     require(type(value.get("website_task", False)) is bool, "invalid website task flag")
     names = value["agents"]
     require(

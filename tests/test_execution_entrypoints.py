@@ -208,6 +208,7 @@ def test_populated_schema_eight_upgrade_preserves_frozen_recovery(tmp_path):
             db.execute(f"DROP TABLE {table}")
         db.execute("ALTER TABLE fleet_jobs DROP COLUMN window_token")
         db.execute("ALTER TABLE fleet_jobs DROP COLUMN reservation_mib")
+        db.execute("DROP TABLE bedrock_settings")
         db.execute("PRAGMA user_version=8")
     reopened = Repository(repo.root)
     assert reopened.get_recovery_job(task, proposal.proposal_id) == before

@@ -84,6 +84,16 @@ class AgentClient:
     def _invoke(self, role, method, request, refs=(), output_refs=None, validate=None):
         repository, settings = self.repository, self.settings
         name = role_spec(role).name
+        model_id = ""
+        if role != pb.BENCHMARK and not (
+            isinstance(request, pb.OptimizationRequest) and request.HasField("replay_patch")
+        ):
+            execution = repository.get_execution(request.meta.task_id)
+            if execution is not None:
+                model_id = execution["configuration"].get("bedrock_model_id", "")
+            if model_id:
+                request = type(request).FromString(wire(request))
+                request.bedrock_model_id = model_id
         if method == "AnalyzeSnippet":
             operation = "analyze-snippet"
         elif isinstance(request, pb.OptimizationRequest):
@@ -166,6 +176,8 @@ class AgentClient:
                     else response.provenance
                 )
                 validate_provenance(provenance, request, response, role)
+                if model_id and provenance.backend != f"model-v1:bedrock:{model_id}":
+                    raise AgentUnavailable("agent did not use the task's Bedrock model")
                 if output_refs is not None:
                     for ref in output_refs(response):
                         validate_reference(ref, MAX_AGENT_ARTIFACT_BYTES)

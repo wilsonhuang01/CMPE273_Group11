@@ -168,7 +168,7 @@ class SourceVersion(_message.Message):
     def __init__(self, version: _Optional[int] = ..., bundle: _Optional[_Union[ArtifactRef, _Mapping]] = ..., parent_source_sha256: _Optional[str] = ...) -> None: ...
 
 class Submission(_message.Message):
-    __slots__ = ("meta", "manifest", "package", "source", "compiler", "strictness_policy", "custom_policy_json")
+    __slots__ = ("meta", "manifest", "package", "source", "compiler", "strictness_policy", "custom_policy_json", "bedrock_model_id")
     META_FIELD_NUMBER: _ClassVar[int]
     MANIFEST_FIELD_NUMBER: _ClassVar[int]
     PACKAGE_FIELD_NUMBER: _ClassVar[int]
@@ -176,6 +176,7 @@ class Submission(_message.Message):
     COMPILER_FIELD_NUMBER: _ClassVar[int]
     STRICTNESS_POLICY_FIELD_NUMBER: _ClassVar[int]
     CUSTOM_POLICY_JSON_FIELD_NUMBER: _ClassVar[int]
+    BEDROCK_MODEL_ID_FIELD_NUMBER: _ClassVar[int]
     meta: Metadata
     manifest: SubmissionManifest
     package: ArtifactRef
@@ -183,10 +184,11 @@ class Submission(_message.Message):
     compiler: CompilerSettings
     strictness_policy: str
     custom_policy_json: str
-    def __init__(self, meta: _Optional[_Union[Metadata, _Mapping]] = ..., manifest: _Optional[_Union[SubmissionManifest, _Mapping]] = ..., package: _Optional[_Union[ArtifactRef, _Mapping]] = ..., source: _Optional[_Union[SourceVersion, _Mapping]] = ..., compiler: _Optional[_Union[CompilerSettings, _Mapping]] = ..., strictness_policy: _Optional[str] = ..., custom_policy_json: _Optional[str] = ...) -> None: ...
+    bedrock_model_id: str
+    def __init__(self, meta: _Optional[_Union[Metadata, _Mapping]] = ..., manifest: _Optional[_Union[SubmissionManifest, _Mapping]] = ..., package: _Optional[_Union[ArtifactRef, _Mapping]] = ..., source: _Optional[_Union[SourceVersion, _Mapping]] = ..., compiler: _Optional[_Union[CompilerSettings, _Mapping]] = ..., strictness_policy: _Optional[str] = ..., custom_policy_json: _Optional[str] = ..., bedrock_model_id: _Optional[str] = ...) -> None: ...
 
 class OptimizationRequest(_message.Message):
-    __slots__ = ("meta", "proposal_id", "role", "manifest", "source", "compiler", "replay_patch", "revision_context_json", "behavior_context_json", "baseline_profile_json")
+    __slots__ = ("meta", "proposal_id", "role", "manifest", "source", "compiler", "replay_patch", "revision_context_json", "behavior_context_json", "baseline_profile_json", "bedrock_model_id")
     META_FIELD_NUMBER: _ClassVar[int]
     PROPOSAL_ID_FIELD_NUMBER: _ClassVar[int]
     ROLE_FIELD_NUMBER: _ClassVar[int]
@@ -197,6 +199,7 @@ class OptimizationRequest(_message.Message):
     REVISION_CONTEXT_JSON_FIELD_NUMBER: _ClassVar[int]
     BEHAVIOR_CONTEXT_JSON_FIELD_NUMBER: _ClassVar[int]
     BASELINE_PROFILE_JSON_FIELD_NUMBER: _ClassVar[int]
+    BEDROCK_MODEL_ID_FIELD_NUMBER: _ClassVar[int]
     meta: Metadata
     proposal_id: str
     role: AgentRole
@@ -207,7 +210,8 @@ class OptimizationRequest(_message.Message):
     revision_context_json: str
     behavior_context_json: str
     baseline_profile_json: str
-    def __init__(self, meta: _Optional[_Union[Metadata, _Mapping]] = ..., proposal_id: _Optional[str] = ..., role: _Optional[_Union[AgentRole, str]] = ..., manifest: _Optional[_Union[SubmissionManifest, _Mapping]] = ..., source: _Optional[_Union[SourceVersion, _Mapping]] = ..., compiler: _Optional[_Union[CompilerSettings, _Mapping]] = ..., replay_patch: _Optional[_Union[ArtifactRef, _Mapping]] = ..., revision_context_json: _Optional[str] = ..., behavior_context_json: _Optional[str] = ..., baseline_profile_json: _Optional[str] = ...) -> None: ...
+    bedrock_model_id: str
+    def __init__(self, meta: _Optional[_Union[Metadata, _Mapping]] = ..., proposal_id: _Optional[str] = ..., role: _Optional[_Union[AgentRole, str]] = ..., manifest: _Optional[_Union[SubmissionManifest, _Mapping]] = ..., source: _Optional[_Union[SourceVersion, _Mapping]] = ..., compiler: _Optional[_Union[CompilerSettings, _Mapping]] = ..., replay_patch: _Optional[_Union[ArtifactRef, _Mapping]] = ..., revision_context_json: _Optional[str] = ..., behavior_context_json: _Optional[str] = ..., baseline_profile_json: _Optional[str] = ..., bedrock_model_id: _Optional[str] = ...) -> None: ...
 
 class AgentProvenance(_message.Message):
     __slots__ = ("schema_version", "role", "service_id", "backend", "request_sha256", "response_sha256", "release")
@@ -427,6 +431,46 @@ class OptimizationResult(_message.Message):
     acceptance_policy_json: str
     def __init__(self, task_id: _Optional[str] = ..., status: _Optional[str] = ..., stage: _Optional[str] = ..., report_json: _Optional[str] = ..., report: _Optional[_Union[ArtifactRef, _Mapping]] = ..., selected_source: _Optional[_Union[SourceVersion, _Mapping]] = ..., acceptance_policy_json: _Optional[str] = ...) -> None: ...
 
+class RecentTasksQuery(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class TaskRunSummary(_message.Message):
+    __slots__ = ("task_id", "status", "stage", "accepted_at_ms", "updated_at_ms", "execution_attempts", "error_code")
+    TASK_ID_FIELD_NUMBER: _ClassVar[int]
+    STATUS_FIELD_NUMBER: _ClassVar[int]
+    STAGE_FIELD_NUMBER: _ClassVar[int]
+    ACCEPTED_AT_MS_FIELD_NUMBER: _ClassVar[int]
+    UPDATED_AT_MS_FIELD_NUMBER: _ClassVar[int]
+    EXECUTION_ATTEMPTS_FIELD_NUMBER: _ClassVar[int]
+    ERROR_CODE_FIELD_NUMBER: _ClassVar[int]
+    task_id: str
+    status: str
+    stage: str
+    accepted_at_ms: int
+    updated_at_ms: int
+    execution_attempts: int
+    error_code: str
+    def __init__(self, task_id: _Optional[str] = ..., status: _Optional[str] = ..., stage: _Optional[str] = ..., accepted_at_ms: _Optional[int] = ..., updated_at_ms: _Optional[int] = ..., execution_attempts: _Optional[int] = ..., error_code: _Optional[str] = ...) -> None: ...
+
+class RecentTasks(_message.Message):
+    __slots__ = ("tasks",)
+    TASKS_FIELD_NUMBER: _ClassVar[int]
+    tasks: _containers.RepeatedCompositeFieldContainer[TaskRunSummary]
+    def __init__(self, tasks: _Optional[_Iterable[_Union[TaskRunSummary, _Mapping]]] = ...) -> None: ...
+
+class BedrockModelQuery(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class BedrockModelSetting(_message.Message):
+    __slots__ = ("model_id", "selectable")
+    MODEL_ID_FIELD_NUMBER: _ClassVar[int]
+    SELECTABLE_FIELD_NUMBER: _ClassVar[int]
+    model_id: str
+    selectable: bool
+    def __init__(self, model_id: _Optional[str] = ..., selectable: bool = ...) -> None: ...
+
 class AgentArtifactFrame(_message.Message):
     __slots__ = ("header", "data")
     HEADER_FIELD_NUMBER: _ClassVar[int]
@@ -436,7 +480,7 @@ class AgentArtifactFrame(_message.Message):
     def __init__(self, header: _Optional[_Union[ArtifactRequest, _Mapping]] = ..., data: _Optional[bytes] = ...) -> None: ...
 
 class AgentAssessmentRequest(_message.Message):
-    __slots__ = ("meta", "role", "submission", "proposal", "job", "verification", "benchmark_plan")
+    __slots__ = ("meta", "role", "submission", "proposal", "job", "verification", "benchmark_plan", "bedrock_model_id")
     META_FIELD_NUMBER: _ClassVar[int]
     ROLE_FIELD_NUMBER: _ClassVar[int]
     SUBMISSION_FIELD_NUMBER: _ClassVar[int]
@@ -444,6 +488,7 @@ class AgentAssessmentRequest(_message.Message):
     JOB_FIELD_NUMBER: _ClassVar[int]
     VERIFICATION_FIELD_NUMBER: _ClassVar[int]
     BENCHMARK_PLAN_FIELD_NUMBER: _ClassVar[int]
+    BEDROCK_MODEL_ID_FIELD_NUMBER: _ClassVar[int]
     meta: Metadata
     role: AgentRole
     submission: Submission
@@ -451,7 +496,8 @@ class AgentAssessmentRequest(_message.Message):
     job: VerificationJob
     verification: VerificationResult
     benchmark_plan: ArtifactRef
-    def __init__(self, meta: _Optional[_Union[Metadata, _Mapping]] = ..., role: _Optional[_Union[AgentRole, str]] = ..., submission: _Optional[_Union[Submission, _Mapping]] = ..., proposal: _Optional[_Union[Proposal, _Mapping]] = ..., job: _Optional[_Union[VerificationJob, _Mapping]] = ..., verification: _Optional[_Union[VerificationResult, _Mapping]] = ..., benchmark_plan: _Optional[_Union[ArtifactRef, _Mapping]] = ...) -> None: ...
+    bedrock_model_id: str
+    def __init__(self, meta: _Optional[_Union[Metadata, _Mapping]] = ..., role: _Optional[_Union[AgentRole, str]] = ..., submission: _Optional[_Union[Submission, _Mapping]] = ..., proposal: _Optional[_Union[Proposal, _Mapping]] = ..., job: _Optional[_Union[VerificationJob, _Mapping]] = ..., verification: _Optional[_Union[VerificationResult, _Mapping]] = ..., benchmark_plan: _Optional[_Union[ArtifactRef, _Mapping]] = ..., bedrock_model_id: _Optional[str] = ...) -> None: ...
 
 class AgentAssessment(_message.Message):
     __slots__ = ("record_json", "provenance")
@@ -476,6 +522,42 @@ class AgentIdentity(_message.Message):
     backend: str
     release: str
     def __init__(self, role: _Optional[_Union[AgentRole, str]] = ..., service_id: _Optional[str] = ..., backend: _Optional[str] = ..., release: _Optional[str] = ...) -> None: ...
+
+class ModelCallsQuery(_message.Message):
+    __slots__ = ("task_id",)
+    TASK_ID_FIELD_NUMBER: _ClassVar[int]
+    task_id: str
+    def __init__(self, task_id: _Optional[str] = ...) -> None: ...
+
+class ModelCallSummary(_message.Message):
+    __slots__ = ("task_id", "backend", "purpose", "status", "created_at_ms", "latency_ms", "input_tokens", "output_tokens", "stop_reason")
+    TASK_ID_FIELD_NUMBER: _ClassVar[int]
+    BACKEND_FIELD_NUMBER: _ClassVar[int]
+    PURPOSE_FIELD_NUMBER: _ClassVar[int]
+    STATUS_FIELD_NUMBER: _ClassVar[int]
+    CREATED_AT_MS_FIELD_NUMBER: _ClassVar[int]
+    LATENCY_MS_FIELD_NUMBER: _ClassVar[int]
+    INPUT_TOKENS_FIELD_NUMBER: _ClassVar[int]
+    OUTPUT_TOKENS_FIELD_NUMBER: _ClassVar[int]
+    STOP_REASON_FIELD_NUMBER: _ClassVar[int]
+    task_id: str
+    backend: str
+    purpose: str
+    status: str
+    created_at_ms: int
+    latency_ms: int
+    input_tokens: int
+    output_tokens: int
+    stop_reason: str
+    def __init__(self, task_id: _Optional[str] = ..., backend: _Optional[str] = ..., purpose: _Optional[str] = ..., status: _Optional[str] = ..., created_at_ms: _Optional[int] = ..., latency_ms: _Optional[int] = ..., input_tokens: _Optional[int] = ..., output_tokens: _Optional[int] = ..., stop_reason: _Optional[str] = ...) -> None: ...
+
+class ModelCalls(_message.Message):
+    __slots__ = ("calls", "truncated")
+    CALLS_FIELD_NUMBER: _ClassVar[int]
+    TRUNCATED_FIELD_NUMBER: _ClassVar[int]
+    calls: _containers.RepeatedCompositeFieldContainer[ModelCallSummary]
+    truncated: bool
+    def __init__(self, calls: _Optional[_Iterable[_Union[ModelCallSummary, _Mapping]]] = ..., truncated: bool = ...) -> None: ...
 
 class PackageUploadHeader(_message.Message):
     __slots__ = ("meta", "package", "target", "strictness_policy", "custom_policy_json", "website_task")

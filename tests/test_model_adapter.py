@@ -44,6 +44,8 @@ from compiler_optimizer.runtime.coordinator import CoordinatorService
 from compiler_optimizer.runtime.dispatch import SubmissionDispatcher
 from compiler_optimizer.runtime.transfer import ArtifactTransferService
 from compiler_optimizer.shared.agents_rpc import valid_backend
+from compiler_optimizer.shared.bedrock_compatibility import PREVIOUS_MODEL_DEFAULTS
+from compiler_optimizer.shared.bedrock_models import BEDROCK_MODELS
 from compiler_optimizer.shared.manifest import ContractError
 from compiler_optimizer.shared.patches import apply_patch
 from compiler_optimizer.shared.v1 import contracts_pb2 as pb
@@ -241,6 +243,18 @@ def test_bedrock_converse_request_shape_usage_and_transient_retry():
         "inferenceConfig": {"maxTokens": 4096, "temperature": 0.0},
     }
     assert model.backend_name == "model-v1:bedrock:test-model"
+
+
+@pytest.mark.parametrize("model_id", [*BEDROCK_MODELS, *PREVIOUS_MODEL_DEFAULTS])
+def test_bedrock_profiles_use_compatible_sampling(model_id):
+    stub = StubBedrock(converse_response("ready"))
+    model = client(BedrockProvider("us-east-1", client=stub), model_id=model_id)
+    assert model.complete("t", "check", "system", [{"role": "user", "text": "hi"}]).text == "ready"
+    assert stub.requests[0]["modelId"] == model_id
+    expected = {"maxTokens": 4096}
+    if model_id != "us.amazon.ergo-1.0" and model_id not in PREVIOUS_MODEL_DEFAULTS:
+        expected["temperature"] = 0.0
+    assert stub.requests[0]["inferenceConfig"] == expected
 
 
 @pytest.mark.parametrize(
@@ -488,12 +502,12 @@ def new_program(tmp_path):
     return package
 
 
-def model_services(local_agent, agents, providers):  # noqa: F811
+def model_services(local_agent, agents, providers, *, model=None):  # noqa: F811
     _, settings, endpoints = agents
     services, overrides = {}, {}
     for name, (role, provider) in providers.items():
         endpoint, service = local_agent(
-            role, None, partial(AgentService, model=config(), provider=provider)
+            role, None, partial(AgentService, model=model or config(), provider=provider)
         )
         services[name], overrides[name] = service, endpoint
     settings = replace(
@@ -641,25 +655,51 @@ def test_website_new_task_profiles_and_retries_with_strategy_history(
         invalid,
         PATCH,
     )
-    settings, _ = model_services(local_agent, agents, {"performance": (pb.PERFORMANCE, generator)})
+    chosen = "us.anthropic.claude-sonnet-4-6"
+    default = "qwen.qwen3-coder-next"
+    correctness, critic = Scripted(*([APPROVE] * 6)), Scripted(*([APPROVE] * 6))
+    for provider in (generator, correctness, critic):
+        provider.name = "bedrock"
+    settings, services = model_services(
+        local_agent,
+        agents,
+        {
+            "performance": (pb.PERFORMANCE, generator),
+            "correctness": (pb.CORRECTNESS, correctness),
+            "critic": (pb.CRITIC, critic),
+        },
+        model=config(provider="bedrock", model_id=default, region="us-east-1"),
+    )
     package = read_package(new_program)
     runner = MeasuredRunner(package)
     runner.native_execution = True
     runner.metrics["architecture"] = runner.metrics["baseline"]
     repo = Repository(tmp_path / "website")
-    config = {**default_workflow(), "agent_backend": "rpc", "agents": ["performance"]}
+    workflow = {**default_workflow(), "agent_backend": "rpc", "agents": ["performance"]}
+    with repo._transaction() as db:
+        db.execute(
+            "INSERT INTO bedrock_settings VALUES (1, ?)", ("us.anthropic.claude-sonnet-5-5",)
+        )
+    assert repo.bedrock_model() == chosen
     transfer = ArtifactTransferService(
         repo,
-        CoordinatorService(repo, workflow_configuration=config),
+        CoordinatorService(repo, workflow_configuration=workflow),
         compiler_resolver=lambda _, language: runner.compiler(language),
     )
     header = prepare_upload(package, tmp_path / "upload.json")
     header.website_task = True
     task = header.meta.task_id
-    transfer.UploadPackage(
-        upload_frames(header, package.package_bundle), Mock(time_remaining=lambda: 30)
-    )
+
+    def upload(header):
+        return transfer.UploadPackage(
+            upload_frames(header, package.package_bundle), Mock(time_remaining=lambda: 30)
+        )
+
+    upload(header)
+    repo.set_bedrock_model(default)
+    upload(header)
     assert repo.get_execution(task)["configuration"]["website_task"]
+    assert repo.get_execution(task)["configuration"]["bedrock_model_id"] == chosen
     dispatcher = SubmissionDispatcher(
         repo,
         settings,
@@ -681,6 +721,15 @@ def test_website_new_task_profiles_and_retries_with_strategy_history(
         "unroll-loop-2x",
         PATCH["transformation"],
     ]
+    for service in services.values():
+        assert {row["backend"] for row in service.store.list_model_calls(task)} == {
+            f"model-v1:bedrock:{chosen}"
+        }
+    next_header = prepare_upload(package, tmp_path / "next-upload.json")
+    upload(next_header)
+    assert (
+        repo.get_execution(next_header.meta.task_id)["configuration"]["bedrock_model_id"] == default
+    )
 
 
 def test_unavailable_model_consumes_attempt_and_reports_unavailable(

@@ -11,6 +11,7 @@ recursive-include docker *.Dockerfile *.c
 recursive-include monitoring *.yml *.json enabled_plugins
 recursive-include src *.proto *.json *.pyi *.sql
 recursive-include src/compiler_optimizer/web/static *.html *.css *.mjs
+include src/compiler_optimizer/web/admin.html
 
 include constraints.txt
 

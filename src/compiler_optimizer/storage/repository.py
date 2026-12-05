@@ -9,6 +9,8 @@ from importlib.resources import files
 from pathlib import Path
 
 from compiler_optimizer.shared.agent_roles import role_spec
+from compiler_optimizer.shared.bedrock_compatibility import PREVIOUS_MODEL_DEFAULTS
+from compiler_optimizer.shared.bedrock_models import validate_bedrock_model
 from compiler_optimizer.shared.benchmarking import (
     BenchmarkPlan,
     analyze,
@@ -94,6 +96,7 @@ class Repository(
                 (11, "agent_rpc.sql"),
                 (12, "debate.sql"),
                 (13, "dispatch.sql"),
+                (14, "bedrock_settings.sql"),
             ):
                 if version == target - 1:
                     schema = files("compiler_optimizer.storage").joinpath(name).read_text()
@@ -102,7 +105,7 @@ class Repository(
                             db.execute(statement)
                     db.execute(f"PRAGMA user_version = {target}")
                     version = target
-            if version != 13:
+            if version != 14:
                 raise StateError(f"unsupported database schema version: {version}")
 
     @contextmanager
@@ -223,6 +226,10 @@ class Repository(
         with self._transaction() as db:
             if self._seen(db, message, payload):
                 return False
+            if execution is not None and execution.get("agent_backend") == "rpc":
+                model_id = self._bedrock_model(db)
+                if model_id:
+                    configuration = validate_workflow({**execution, "bedrock_model_id": model_id})
             db.execute(
                 "INSERT INTO tasks VALUES (?, ?, 'accepted', 0)", (message.meta.task_id, payload)
             )
@@ -236,6 +243,25 @@ class Repository(
                     (message.meta.task_id, configuration),
                 )
         return True
+
+    @staticmethod
+    def _bedrock_model(db):
+        row = db.execute("SELECT model_id FROM bedrock_settings WHERE id = 1").fetchone()
+        saved = row[0] if row else ""
+        return PREVIOUS_MODEL_DEFAULTS.get(saved, saved)
+
+    def bedrock_model(self):
+        with self._transaction(write=False) as db:
+            return self._bedrock_model(db)
+
+    def set_bedrock_model(self, model_id):
+        validate_bedrock_model(model_id)
+        with self._transaction() as db:
+            db.execute(
+                "INSERT INTO bedrock_settings (id, model_id) VALUES (1, ?) "
+                "ON CONFLICT (id) DO UPDATE SET model_id = excluded.model_id",
+                (model_id,),
+            )
 
     def get_task(self, task_id: str) -> dict:
         with self._transaction(write=False) as db:
@@ -271,6 +297,25 @@ class Repository(
         for task in tasks:
             task["submission"] = decode_message(pb.Submission, task["submission"])
         return tasks
+
+    def recent_task_runs(self):
+        with self._transaction(write=False) as db:
+            return [
+                dict(row)
+                for row in db.execute(
+                    "SELECT t.task_id, t.status, COALESCE(e.stage, '') AS stage, "
+                    "first.recorded_at_unix_ms AS accepted_at_ms, "
+                    "latest.recorded_at_unix_ms AS updated_at_ms, "
+                    "COALESCE(e.attempts, 0) AS execution_attempts, "
+                    "COALESCE(e.error_code, '') AS error_code "
+                    "FROM task_history AS first JOIN tasks AS t ON t.task_id = first.task_id "
+                    "JOIN task_history AS latest ON latest.task_id = t.task_id "
+                    "AND latest.revision = t.revision "
+                    "LEFT JOIN submission_executions AS e ON e.task_id = t.task_id "
+                    "WHERE first.status = 'accepted' AND first.revision = 0 "
+                    "ORDER BY first.sequence DESC LIMIT 30"
+                )
+            ]
 
     def transition(self, task_id: str, *, expected_revision: int, status: str, reason: str) -> None:
         if not reason.strip() or len(reason.encode()) > 4096:

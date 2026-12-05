@@ -41,7 +41,7 @@ where = ["src"]
 [tool.setuptools.package-data]
 "compiler_optimizer.shared.v1" = ["*.proto", "*.json", "*.pyi"]
 "compiler_optimizer.storage" = ["*.sql"]
-"compiler_optimizer.web" = ["static/*.html", "static/*.css", "static/*.mjs"]
+"compiler_optimizer.web" = ["admin.html", "static/*.html", "static/*.css", "static/*.mjs"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
