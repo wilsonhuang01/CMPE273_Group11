@@ -213,11 +213,17 @@ def seed_broker_secret(client, name, username, bootstrap, log=print):
 
 def wait_no_pending(client, name, *, timeout=300, poll=5, sleep=time.sleep):
     """Wait out a rotation in progress, such as the test Secrets Manager runs right after
-    rotation is configured; a new rotation is refused while an AWSPENDING version exists."""
+    rotation is configured; a new rotation is refused while an AWSPENDING version exists.
+
+    A finished rotation may leave AWSPENDING on the version that is now AWSCURRENT; only
+    a pending label on another version means a rotation is still in progress.
+    """
     deadline = time.monotonic() + timeout
     while True:
         stages = client.describe_secret(SecretId=name).get("VersionIdsToStages", {})
-        if not any("AWSPENDING" in labels for labels in stages.values()):
+        if not any(
+            "AWSPENDING" in labels and "AWSCURRENT" not in labels for labels in stages.values()
+        ):
             return
         if time.monotonic() > deadline:
             raise InfraError(

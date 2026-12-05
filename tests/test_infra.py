@@ -347,7 +347,8 @@ class PendingThenClear:
         self.polls += 1
         if self.polls <= self.pending_polls:
             return {"VersionIdsToStages": {"a": ["AWSCURRENT"], "t": ["AWSPENDING"]}}
-        return {"VersionIdsToStages": {"a": ["AWSCURRENT"]}}
+        # A finished rotation may keep AWSPENDING on the new current version.
+        return {"VersionIdsToStages": {"a": ["AWSPREVIOUS"], "t": ["AWSCURRENT", "AWSPENDING"]}}
 
 
 def test_a_rotation_waits_for_the_configuration_test_to_finish():
