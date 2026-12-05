@@ -155,6 +155,12 @@ variable "enable_bedrock" {
   default = false
 }
 
+variable "bedrock_model_id" {
+  type        = string
+  default     = ""
+  description = "Model or inference-profile ID the agents call when enable_bedrock is set, e.g. us.anthropic.claude-sonnet-4-6."
+}
+
 variable "bedrock_model_patterns" {
   type        = list(string)
   description = "Foundation-model and inference-profile ARN patterns agents may invoke."

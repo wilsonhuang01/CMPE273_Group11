@@ -15,7 +15,7 @@ everything that needs an account, a domain or GitHub settings, is in
 |---|---|---|
 | `coordinator` | intake, transfer, fleet RPC, dispatcher (`EXECUTION_BACKEND=remote`) | load balancer, scheduler, workers |
 | `scheduler` | fleet scheduling loop | — |
-| `agent-<role>` × 6 | agent RPC services (deterministic unless `enable_bedrock`) | coordinator only |
+| `agent-<role>` × 6 | agent RPC services (deterministic unless `enable_bedrock`; staging calls `bedrock_model_id`, Claude Sonnet 4.6) | coordinator only |
 
 - **Fargate, private subnets, no public IPs.** Tasks run as non-root with a read-only
   root filesystem, all Linux capabilities dropped, and no Docker socket. Sandboxes run

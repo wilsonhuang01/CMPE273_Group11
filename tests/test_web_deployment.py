@@ -441,3 +441,29 @@ def test_operator_clients_stay_within_the_per_rpc_limit():
     assert operations.OPERATOR_RPC_SECONDS < MAX_TRANSFER_SECONDS
     text = (ROOT / "tools/operations.py").read_text()
     assert not re.search(r"api_client\(env, timeout=\d", text)
+
+
+def test_staging_agents_call_a_model_their_role_may_invoke():
+    from fnmatch import fnmatch
+
+    from compiler_optimizer.agents.model import ModelConfig
+
+    staging = json.loads((ROOT / "infra/aws/config/staging.tfvars.json").read_text())
+    assert staging["enable_bedrock"] is True
+    model_id = staging["bedrock_model_id"]
+    config = ModelConfig.from_env(
+        {"MODEL_PROVIDER": "bedrock", "MODEL_ID": model_id, "MODEL_REGION": staging["region"]}
+    )
+    assert config.enabled and config.model_id == model_id
+    # The agents' IAM policy covers the inference profile and the model it routes to.
+    variables = terraform("variables.tf")
+    start = variables.index('variable "bedrock_model_patterns"')
+    patterns = re.findall(r'"(arn:aws:bedrock:[^"]+)"', variables[start : start + 600])
+    profile = f"arn:aws:bedrock:us-west-2:761018878812:inference-profile/{model_id}"
+    model = f"arn:aws:bedrock:us-east-1::foundation-model/{model_id.split('.', 1)[1]}"
+    assert any(fnmatch(profile, p) for p in patterns)
+    assert any(fnmatch(model, p) for p in patterns)
+    assert "MODEL_ID          = var.enable_bedrock ? var.bedrock_model_id" in terraform(
+        "control_plane.tf"
+    )
+    assert "enable_bedrock needs bedrock_model_id" in terraform("main.tf")

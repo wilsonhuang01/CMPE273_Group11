@@ -107,6 +107,7 @@ locals {
       TRANSFER_ENABLED  = "false"
       FLEET_ENABLED     = "false"
       MODEL_PROVIDER    = var.enable_bedrock ? "bedrock" : "none"
+      MODEL_ID          = var.enable_bedrock ? var.bedrock_model_id : ""
       MODEL_REGION      = var.region
     })
   }

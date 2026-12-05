@@ -84,6 +84,10 @@ resource "terraform_data" "guards" {
       error_message = "Without a NAT gateway, interface_endpoints must include ecr.api, ecr.dkr, logs and secretsmanager."
     }
     precondition {
+      condition     = !var.enable_bedrock || can(regex("^[A-Za-z0-9._:/-]{1,200}$", var.bedrock_model_id))
+      error_message = "enable_bedrock needs bedrock_model_id (the agents refuse to start without MODEL_ID)."
+    }
+    precondition {
       condition     = var.worker_capacity.max <= var.max_worker_ceiling
       error_message = "worker_capacity.max exceeds max_worker_ceiling."
     }
