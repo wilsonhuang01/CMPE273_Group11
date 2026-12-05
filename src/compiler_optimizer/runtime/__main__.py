@@ -3,38 +3,44 @@
 import argparse
 import json
 import logging
+import os
 import signal
+import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
-import grpc
-
-from compiler_optimizer.monitoring.cloudwatch import start_publisher
-from compiler_optimizer.monitoring.events import configure_logging
-from compiler_optimizer.monitoring.metrics import Metrics
-from compiler_optimizer.runtime.config import Settings
-from compiler_optimizer.runtime.connections import artifact_store, repository_database
-from compiler_optimizer.runtime.coordinator import CoordinatorService
-from compiler_optimizer.runtime.dependencies import check_coordinator, check_rabbitmq, check_redis
-from compiler_optimizer.runtime.dispatch import SubmissionDispatcher
-from compiler_optimizer.runtime.fleet import FleetService
-from compiler_optimizer.runtime.fleet_client import check_fleet
-from compiler_optimizer.runtime.grpc_health import PUBLIC_METHODS, health_handler
-from compiler_optimizer.runtime.health import Readiness, health_server
-from compiler_optimizer.runtime.security import BearerAuth, validate_rpc_security
-from compiler_optimizer.runtime.transfer import ArtifactTransferService
-from compiler_optimizer.runtime.worker_health import WorkerHealthService
-from compiler_optimizer.scheduler.fleet import run_scheduler
-from compiler_optimizer.shared.agents_rpc import AGENT_NAMES
-from compiler_optimizer.shared.contracts import MAX_MESSAGE_BYTES
-from compiler_optimizer.shared.v1 import contracts_pb2_grpc as rpc
-from compiler_optimizer.shared.workflow import default_workflow
-from compiler_optimizer.storage import Repository
-from compiler_optimizer.workers.fleet import run_worker
-from compiler_optimizer.workers.remote import fleet_compiler
+from compiler_optimizer.shared.agent_roles import ROLES
 
 
 def run(settings):
+    import grpc
+
+    from compiler_optimizer.monitoring.cloudwatch import start_publisher
+    from compiler_optimizer.monitoring.metrics import Metrics
+    from compiler_optimizer.runtime.connections import artifact_store, repository_database
+    from compiler_optimizer.runtime.coordinator import CoordinatorService
+    from compiler_optimizer.runtime.dependencies import (
+        check_coordinator,
+        check_rabbitmq,
+        check_redis,
+    )
+    from compiler_optimizer.runtime.dispatch import SubmissionDispatcher
+    from compiler_optimizer.runtime.fleet import FleetService
+    from compiler_optimizer.runtime.fleet_client import check_fleet
+    from compiler_optimizer.runtime.grpc_health import PUBLIC_METHODS, health_handler
+    from compiler_optimizer.runtime.health import Readiness, health_server
+    from compiler_optimizer.runtime.security import BearerAuth, validate_rpc_security
+    from compiler_optimizer.runtime.transfer import ArtifactTransferService
+    from compiler_optimizer.runtime.worker_health import WorkerHealthService
+    from compiler_optimizer.scheduler.fleet import run_scheduler
+    from compiler_optimizer.shared.agents_rpc import AGENT_NAMES
+    from compiler_optimizer.shared.contracts import MAX_MESSAGE_BYTES
+    from compiler_optimizer.shared.v1 import contracts_pb2_grpc as rpc
+    from compiler_optimizer.shared.workflow import default_workflow
+    from compiler_optimizer.storage import Repository
+    from compiler_optimizer.workers.fleet import run_worker
+    from compiler_optimizer.workers.remote import fleet_compiler
+
     validate_rpc_security(settings)
     if settings.role in AGENT_NAMES:
         from compiler_optimizer.runtime.agent import run_agent
@@ -213,10 +219,23 @@ def run(settings):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    agent_names = tuple(spec.name for spec in ROLES.values())
     parser.add_argument(
-        "--role", required=True, choices=("coordinator", "scheduler", "worker", *AGENT_NAMES)
+        "--role", required=True, choices=("coordinator", "scheduler", "worker", *agent_names)
     )
     args = parser.parse_args()
+    if (
+        sys.platform == "darwin"
+        and args.role == "coordinator"
+        and os.environ.get("EXECUTION_ENABLED", "true") == "true"
+    ):
+        # gRPC reads its resolver setting at import. c-ares can stall a concurrent fork
+        # on macOS, blocking status RPCs and heartbeat renewal in the coordinator.
+        os.environ.setdefault("GRPC_DNS_RESOLVER", "native")
+
+    from compiler_optimizer.monitoring.events import configure_logging
+    from compiler_optimizer.runtime.config import Settings
+
     configure_logging()
     run(Settings.from_env(args.role))
 

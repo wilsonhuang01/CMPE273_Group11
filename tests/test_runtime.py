@@ -1,6 +1,9 @@
 """Service configuration, readiness, topology, and coordinator RPC integration."""
 
 import json
+import os
+import subprocess
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -30,6 +33,57 @@ from compiler_optimizer.storage.errors import (
     StateError,
 )
 from compiler_optimizer.workers.package import read_package
+
+
+@pytest.mark.parametrize(
+    ("platform", "execution_enabled", "configured", "expected"),
+    [
+        ("darwin", True, None, "native"),
+        ("darwin", True, "ares", "ares"),
+        ("darwin", False, None, None),
+        ("linux", True, None, None),
+    ],
+)
+def test_coordinator_dns_resolver_is_set_before_grpc_import(
+    platform, execution_enabled, configured, expected
+):
+    env = dict(os.environ, EXECUTION_ENABLED=str(execution_enabled).lower())
+    env.pop("GRPC_DNS_RESOLVER", None)
+    if configured is not None:
+        env["GRPC_DNS_RESOLVER"] = configured
+
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """
+import os
+import sys
+from types import SimpleNamespace
+from compiler_optimizer.runtime import __main__ as runtime
+
+assert "grpc" not in sys.modules
+platform, expected = sys.argv[1:3]
+sys.argv[1:] = ["--role", "coordinator"]
+runtime.sys = SimpleNamespace(platform=platform)
+runtime.run = lambda settings: None
+
+class ObserveGrpcImport:
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname == "grpc":
+            assert os.environ.get("GRPC_DNS_RESOLVER", "") == expected
+
+sys.meta_path.insert(0, ObserveGrpcImport())
+runtime.main()
+assert "grpc" in sys.modules
+""",
+            platform,
+            expected or "",
+        ],
+        env=env,
+        timeout=10,
+        check=True,
+    )
 
 
 def test_settings_keep_credentials_out_of_repr():
