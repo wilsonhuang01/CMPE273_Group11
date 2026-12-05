@@ -210,7 +210,8 @@ def test_local_release_validates_pushes_scans_and_promotes(tmp_path, monkeypatch
     env = run.envs[validation]
     assert env["COMPILER_IMAGE"] == "release/compiler:candidate"
     assert env["COMPILER_TARGET"] == "linux-aarch64" and env["BASELINE_DOCKER_TESTS"] == "1"
-    assert all("--platform linux/arm64" in c for c in commands if c.startswith("docker build"))
+    builds = [c for c in commands if c.startswith("docker build")]
+    assert all("--platform linux/arm64" in c and "--provenance=false" in c for c in builds)
     assert "secret-password" not in " ".join(commands)  # the ECR password goes via stdin
     # Login and pushes use a throwaway client config, never the operator's credential store.
     assert not any(c.startswith("docker login") for c in commands)
@@ -223,7 +224,10 @@ def test_local_release_validates_pushes_scans_and_promotes(tmp_path, monkeypatch
     for image in release.IMAGES:
         for tag in ("v{v}-arm64", "v{v}"):
             name = tag.format(v=release.project_version())
-            assert f"docker push --quiet {REGISTRY}/cmpe273-optimizer/{image}:{name}" in commands
+            assert (
+                f"docker push --quiet --platform linux/arm64 "
+                f"{REGISTRY}/cmpe273-optimizer/{image}:{name}"
+            ) in commands
     assert pointer["promoted_by"] == "local:operator"
     assert pointer["images"]["app"].endswith("b" * 64)
     manifest = json.loads(

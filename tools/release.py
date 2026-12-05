@@ -796,6 +796,9 @@ def build_candidates(version, revision, platform, *, run=subprocess.run, log=pri
         "--build-arg", f"RELEASE_VERSION={version}",
         "--build-arg", f"SOURCE_REVISION={revision}",
         "--build-arg", "BUILD_MODE=native",
+        # No attestation manifests: the pushed image must be a plain single-platform
+        # manifest, which ECR basic scanning (the scan gate) can scan.
+        "--provenance=false", "--sbom=false",
     ]  # fmt: skip
     log(f"building app and compiler images for {platform} (the first build takes a while)")
     run_command(
@@ -947,13 +950,23 @@ def ecr_login(ecr, env):
 
 
 def push_with_retries(
-    reference, *, run=subprocess.run, env=None, log=print, attempts=4, sleep=time.sleep
+    reference,
+    *,
+    platform=None,
+    run=subprocess.run,
+    env=None,
+    log=print,
+    attempts=4,
+    sleep=time.sleep,
 ):
     """Layer uploads through Docker Desktop's proxy to ECR fail intermittently (dropped
     connections, "First byte of the layer part" errors); a push is idempotent, so retry."""
     for attempt in range(1, attempts + 1):
         try:
-            return run_command(["docker", "push", "--quiet", reference], run=run, env=env)
+            # With the containerd image store a plain push sends a multi-platform index;
+            # --platform sends that platform's image manifest alone.
+            options = ["--platform", platform] if platform else []
+            return run_command(["docker", "push", "--quiet", *options, reference], run=run, env=env)
         except ReleaseError as error:
             if attempt == attempts:
                 raise
@@ -985,7 +998,7 @@ def push_candidates(registry, version, platform, *, run=subprocess.run, log=prin
             run_command(
                 ["docker", "tag", f"release/{image}:candidate", f"{repository}:{name}"], run=run
             )
-            push_with_retries(f"{repository}:{name}", run=run, env=env, log=log)
+            push_with_retries(f"{repository}:{name}", platform=platform, run=run, env=env, log=log)
         digests = run_command(
             [
                 "docker",
