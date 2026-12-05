@@ -473,10 +473,10 @@ variable "monitoring_allowed_cidrs" {
 
 variable "monitoring_images" {
   type        = map(string)
-  description = "ECR tags of the mirrored upstream images; they match the versions pinned in compose.yaml."
+  description = "ECR tags of the mirrored images: the versions pinned in compose.yaml (Grafana with its offline plugins, tools/release.py GRAFANA_PLUGINS)."
   default = {
     prometheus = "v3.13.5"
-    grafana    = "v13.2.3"
+    grafana    = "v13.2.3-prometheus-13.3.2"
   }
 }
 

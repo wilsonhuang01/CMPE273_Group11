@@ -200,6 +200,10 @@ def main(environ=os.environ, root=Path("/config"), chown=os.chown):
         directory.mkdir(parents=True, exist_ok=True)
         chown(directory, uid, uid)
         directory.chmod(0o750)
+    # Grafana starts plugin backends from /tmp; Fargate creates the volume owned by root.
+    scratch = Path(environ.get("GRAFANA_TMP", "/grafana-tmp"))
+    scratch.mkdir(parents=True, exist_ok=True)
+    scratch.chmod(0o1777)
     print(json.dumps({"event": "monitoring_config_ready", "targets": services + agents}))
 
 

@@ -1086,6 +1086,14 @@ def _region():
 
 MONITORING_IMAGES = ("prometheus", "grafana")
 COMPOSE = ROOT / "compose.yaml"
+# Grafana 13 downloads its data-source plugins at startup; the AWS task has no internet
+# route, so these are built into the mirrored image (monitoring/aws/grafana.Dockerfile).
+GRAFANA_PLUGINS = {"prometheus": "13.3.2"}
+GRAFANA_DOCKERFILE = ROOT / "monitoring" / "aws" / "grafana.Dockerfile"
+
+
+def grafana_tag(version, plugins=GRAFANA_PLUGINS):
+    return version + "".join(f"-{name}-{plugins[name]}" for name in sorted(plugins))
 
 
 def pinned_monitoring_images(compose=COMPOSE):
@@ -1099,7 +1107,8 @@ def pinned_monitoring_images(compose=COMPOSE):
         if not match:
             raise ReleaseError(f"compose.yaml pins no {name} image by digest")
         repository, version, digest = match.groups()
-        pinned[name] = (f"{repository}@{digest}", "v" + version.removeprefix("v"))
+        tag = "v" + version.removeprefix("v")
+        pinned[name] = (f"{repository}@{digest}", grafana_tag(tag) if name == "grafana" else tag)
     return pinned
 
 
@@ -1129,7 +1138,31 @@ def mirror_monitoring(ecr, environment, *, run=subprocess.run, log=print, wait_s
             target = f"{registry}/{repository}:{tag}"
             log(f"mirroring {upstream} ({platform}) to {target}")
             run_command(["docker", "pull", "--quiet", "--platform", platform, upstream], run=run)
-            run_command(["docker", "tag", upstream, target], run=run)
+            if name == "grafana":
+                plugins = " ".join(f"{k}@{v}" for k, v in sorted(GRAFANA_PLUGINS.items()))
+                run_command(
+                    [
+                        "docker",
+                        "build",
+                        "--quiet",
+                        "--platform",
+                        platform,
+                        "--provenance=false",
+                        "--sbom=false",
+                        "--build-arg",
+                        f"BASE={upstream}",
+                        "--build-arg",
+                        f"PLUGINS={plugins}",
+                        "--file",
+                        str(GRAFANA_DOCKERFILE),
+                        "--tag",
+                        target,
+                        str(GRAFANA_DOCKERFILE.parent),
+                    ],
+                    run=run,
+                )
+            else:
+                run_command(["docker", "tag", upstream, target], run=run)
             push_with_retries(target, platform=platform, run=run, env=env, log=log)
             copied[name] = ecr.describe_images(
                 repositoryName=repository, imageIds=[{"imageTag": tag}]

@@ -42,6 +42,7 @@ def prepared(tmp_path):
         "GRAFANA_DASHBOARD": json.dumps(LOCAL_DASHBOARD),
         "PROMETHEUS_DATA": str(tmp_path / "prometheus-data"),
         "GRAFANA_DATA": str(tmp_path / "grafana-data"),
+        "GRAFANA_TMP": str(tmp_path / "grafana-tmp"),
     }
     prepare.main(environ, root=tmp_path / "config", chown=lambda *a: owners.append(a))
     return tmp_path / "config", owners
@@ -111,6 +112,28 @@ def test_grafana_data_sources_match_the_dashboard(prepared):
         (config_dir / "grafana/provisioning/dashboards/optimizer.yml").read_text()
     )
     assert provider["providers"][0]["options"]["path"] == "/config/grafana/dashboards"
+
+
+def test_grafana_tmp_is_writable_by_its_user(prepared, tmp_path):
+    # Plugin backends (the Prometheus data source) are started from /tmp.
+    assert (tmp_path / "grafana-tmp").stat().st_mode & 0o7777 == 0o1777
+
+
+def test_grafana_image_carries_the_prometheus_plugin_offline():
+    # Grafana 13 downloads the Prometheus data source at startup; the task cannot.
+    assert release.GRAFANA_PLUGINS.get("prometheus")
+    assert (
+        release.pinned_monitoring_images()["grafana"][1]
+        == "v13.2.3-prometheus-" + (release.GRAFANA_PLUGINS["prometheus"])
+    )
+    dockerfile = (ROOT / "monitoring/aws/grafana.Dockerfile").read_text()
+    assert "--pluginsDir /usr/share/grafana/plugins-offline" in dockerfile
+    assert dockerfile.rstrip().endswith("USER 472")
+    text = terraform("observability.tf")
+    assert 'GF_PATHS_PLUGINS                      = "/usr/share/grafana/plugins-offline"' in text
+    assert "GF_PLUGINS_PREINSTALL_DISABLED" in text
+    init = text[text.index('name                   = "config-init"') :]
+    assert 'containerPath = "/grafana-tmp"' in init[: init.index("logConfiguration")]
 
 
 def test_data_directories_belong_to_the_image_users(prepared, tmp_path):
@@ -219,7 +242,7 @@ class FakeECR:
 
 def test_mirror_copies_the_workers_platform_and_skips_existing_tags(monkeypatch):
     commands = []
-    ecr = FakeECR(existing={"cmpe273-optimizer/grafana:v13.2.3"})
+    ecr = FakeECR(existing={"cmpe273-optimizer/grafana:v13.2.3-prometheus-13.3.2"})
 
     def run(command, **kwargs):
         commands.append(command)

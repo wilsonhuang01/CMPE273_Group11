@@ -103,6 +103,9 @@ The browser frontend runs as one more ECS service (`web`); see
   - Prometheus keeps 7 days on the task's ephemeral storage. A replaced task starts empty;
     CloudWatch keeps the history. Upstream images are pinned in `compose.yaml` and copied
     into ECR by `./project release mirror-monitoring --env <env>`, before `infra up`.
+    Grafana 13 downloads its Prometheus data source at startup, which the task cannot do,
+    so the mirrored Grafana image has it built in (`GRAFANA_PLUGINS` in
+    `tools/release.py`, [grafana.Dockerfile](../monitoring/aws/grafana.Dockerfile)).
   - Cost: about $15 a month for the task and about $7 for the `ec2` endpoint.
 - **Alarms** (only once a release is deployed), to an encrypted SNS topic that emails
   `alarm_emails`:

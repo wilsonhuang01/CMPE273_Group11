@@ -282,6 +282,7 @@ resource "aws_ecs_task_definition" "monitoring" {
         { sourceVolume = "config", containerPath = "/config", readOnly = false },
         { sourceVolume = "prometheus-data", containerPath = "/prometheus", readOnly = false },
         { sourceVolume = "grafana-data", containerPath = "/var/lib/grafana", readOnly = false },
+        { sourceVolume = "grafana-tmp", containerPath = "/grafana-tmp", readOnly = false },
       ]
       logConfiguration = local.monitoring_log["config-init"]
     },
@@ -327,6 +328,7 @@ resource "aws_ecs_task_definition" "monitoring" {
       environment = [for name, value in {
         AWS_REGION                            = var.region
         GF_PATHS_PROVISIONING                 = "/config/grafana/provisioning"
+        GF_PATHS_PLUGINS                      = "/usr/share/grafana/plugins-offline"
         GF_SERVER_ROOT_URL                    = "https://${local.monitoring_hosts.grafana.host}"
         GF_SECURITY_ADMIN_USER                = "admin"
         GF_SECURITY_COOKIE_SECURE             = "true"
