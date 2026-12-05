@@ -145,7 +145,11 @@ Fargate task), $6 (WAF) and a few cents (EFS). The staging budget is $420/month 
 
 ## Limits
 
-- Nothing here has been applied to an AWS account yet.
+- Staging was first created on 2026-12-04 (release 0.1.0); `ops smoke` and
+  `ops web-capability` completed a real task in about 7.5 minutes. A brand-new
+  environment's first worker can start before the coordinator exists and stop after one
+  failed registration; replace that host (or let the launch hook time out) and the next
+  one registers.
 - A single web task is a single point of failure for the frontend, but not for
   submitted work: tasks continue in the control plane, and retries reuse the ledger after
   the replacement task starts.
