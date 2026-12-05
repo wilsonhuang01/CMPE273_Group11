@@ -253,3 +253,18 @@ def test_critical_findings_stop_before_promotion(tmp_path, monkeypatch):
             clients(ecr=ecr, ssm=ssm), "staging", unit_tests=False, run=FakeRun(), log=print
         )
     assert ssm.versions == []
+
+
+def test_intermittent_push_failures_are_retried():
+    failures = iter([True, True, False])
+
+    def run(command, **kwargs):
+        return subprocess.CompletedProcess(command, 1 if next(failures) else 0, "", "")
+
+    log = []
+    release.push_with_retries("r/app:v1", run=run, log=log.append, sleep=lambda _: None)
+    assert len(log) == 2
+    with pytest.raises(release.ReleaseError):
+        release.push_with_retries(
+            "r/app:v1", run=FakeRun(fail="docker push"), log=print, sleep=lambda _: None
+        )

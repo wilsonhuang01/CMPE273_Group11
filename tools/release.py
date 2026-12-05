@@ -946,6 +946,21 @@ def ecr_login(ecr, env):
     return registry
 
 
+def push_with_retries(
+    reference, *, run=subprocess.run, env=None, log=print, attempts=4, sleep=time.sleep
+):
+    """Layer uploads through Docker Desktop's proxy to ECR fail intermittently (dropped
+    connections, "First byte of the layer part" errors); a push is idempotent, so retry."""
+    for attempt in range(1, attempts + 1):
+        try:
+            return run_command(["docker", "push", "--quiet", reference], run=run, env=env)
+        except ReleaseError as error:
+            if attempt == attempts:
+                raise
+            log(f"push of {reference} failed ({error}); retrying ({attempt}/{attempts - 1})")
+            sleep(5 * attempt)
+
+
 def push_candidates(registry, version, platform, *, run=subprocess.run, log=print, env=None):
     """Push per-platform and version tags; return build records and index references."""
     arch = PLATFORMS[platform]["arch"]
@@ -970,7 +985,7 @@ def push_candidates(registry, version, platform, *, run=subprocess.run, log=prin
             run_command(
                 ["docker", "tag", f"release/{image}:candidate", f"{repository}:{name}"], run=run
             )
-            run_command(["docker", "push", "--quiet", f"{repository}:{name}"], run=run, env=env)
+            push_with_retries(f"{repository}:{name}", run=run, env=env, log=log)
         digests = run_command(
             [
                 "docker",
