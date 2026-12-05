@@ -419,7 +419,17 @@ def test_scratch_volumes_are_prepared_before_the_non_root_service_starts(name):
     init = init[: init.index("\n    },")]
     assert "essential              = false" in init and 'user                   = "0"' in init
     assert "chmod 1777 /tmp" in init
-    assert 'drop = ["ALL"], add = [' in init and "SYS_ADMIN" not in init
+    assert "capabilities = { drop = local.init_drop_capabilities }" in init and "add =" not in init
+    kept = {"CHOWN", "FOWNER"}
+    plane = terraform("control_plane.tf")
+    dropped = set(
+        re.findall(r'"([A-Z_]+)"', plane[plane.index("init_drop_capabilities = [") :].split("]")[0])
+    )
+    docker_defaults = {
+        "AUDIT_WRITE", "CHOWN", "DAC_OVERRIDE", "FOWNER", "FSETID", "KILL", "MKNOD",
+        "NET_BIND_SERVICE", "NET_RAW", "SETFCAP", "SETGID", "SETPCAP", "SETUID", "SYS_CHROOT",
+    }  # fmt: skip
+    assert docker_defaults - dropped == kept
     assert '{ containerName = "volume-init", condition = "SUCCESS" }' in text
     # The service container itself keeps every restriction.
     assert 'drop = ["ALL"] }' in text and "readonlyRootFilesystem = true" in text

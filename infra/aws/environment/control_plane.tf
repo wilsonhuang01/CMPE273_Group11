@@ -111,6 +111,9 @@ locals {
     })
   }
 
+  # Docker's default capabilities minus CHOWN and FOWNER, for the volume-init containers.
+  init_drop_capabilities = ["AUDIT_WRITE", "DAC_OVERRIDE", "FSETID", "KILL", "MKNOD", "NET_BIND_SERVICE", "NET_RAW", "SETFCAP", "SETGID", "SETPCAP", "SETUID", "SYS_CHROOT"]
+
   internal_ca_arn = aws_ssm_parameter.internal_ca.arn
   # Values injected at start; rotating credentials are read at connect time instead.
   service_secrets = {
@@ -288,7 +291,8 @@ resource "aws_ecs_task_definition" "control" {
         "chmod 1777 /tmp && chown ${each.value.user} ${each.value.state} && chmod 0700 ${each.value.state}",
       ]
       linuxParameters = {
-        capabilities = { drop = ["ALL"], add = ["CHOWN", "FOWNER"] }
+        # Fargate cannot add capabilities, so drop every default except CHOWN and FOWNER.
+        capabilities = { drop = local.init_drop_capabilities }
       }
       mountPoints = [
         { sourceVolume = "state", containerPath = each.value.state, readOnly = false },

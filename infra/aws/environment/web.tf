@@ -419,7 +419,7 @@ resource "aws_ecs_task_definition" "web" {
       entryPoint             = ["sh", "-c"]
       command                = ["chmod 1777 /tmp"]
       linuxParameters = {
-        capabilities = { drop = ["ALL"], add = ["FOWNER"] }
+        capabilities = { drop = local.init_drop_capabilities }
       }
       mountPoints = [{ sourceVolume = "tmp", containerPath = "/tmp", readOnly = false }]
       logConfiguration = {
