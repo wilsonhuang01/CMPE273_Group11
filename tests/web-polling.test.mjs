@@ -175,22 +175,43 @@ test('navigation cancels timers/requests and ignores responses from the old task
   await env.advance(600000); assert.equal(env.requests.length, 2);
 });
 
-test('ten-minute expiry keeps task identity and requires explicit Resume without POST', async () => {
+test('reads slow to every 15 seconds after 10 minutes instead of stopping', async () => {
   const env = environment();
   await env.poller.start(ID); await env.advance(600000);
+  assert.equal(env.poller.state.connection, 'connected');
+  const count = env.requests.length;
+  // The last fast read lands at the 10-minute mark; the next comes 15 s later.
+  await env.advance(14999); assert.equal(env.requests.length, count);
+  await env.advance(1); assert.equal(env.requests.length, count + 1);
+  await env.advance(15000); assert.equal(env.requests.length, count + 2);
+  assert.equal(env.poller.state.task.state, 'running');
+});
+
+test('a completion after the fast window is still picked up', async () => {
+  let done = false;
+  const env = environment([() => response(task(done ? 'completed' : 'running'))]);
+  await env.poller.start(ID); await env.advance(20 * 60000);
+  done = true; await env.advance(15000);
+  assert.equal(env.poller.state.task.state, 'completed');
+  assert.equal(env.timers.size, 0);
+});
+
+test('two-hour expiry keeps task identity and requires explicit Resume without POST', async () => {
+  const env = environment();
+  await env.poller.start(ID); await env.advance(2 * 3600000);
   assert.equal(env.poller.state.connection, 'timed_out');
   assert.equal(env.poller.state.taskId, ID);
   assert.equal(env.poller.state.task.state, 'running');
   const count = env.requests.length;
   env.poller.setVisible(false); env.poller.setVisible(true);
-  await env.advance(600000); assert.equal(env.requests.length, count);
+  await env.advance(2 * 3600000); assert.equal(env.requests.length, count);
   await env.poller.retry(); assert.equal(env.requests.length, count + 1);
   assert.ok(env.requests.every(r => r.method === 'GET' && r.url.endsWith(ID)));
 });
 
-test('ten-minute expiry also aborts a hanging read', async () => {
+test('two-hour expiry also aborts a hanging read', async () => {
   const env = environment([() => new Promise(() => {})]);
-  void env.poller.start(ID); await env.advance(600000);
+  void env.poller.start(ID); await env.advance(2 * 3600000);
   assert.equal(env.requests[0].signal.aborted, true);
   assert.equal(env.poller.state.connection, 'timed_out');
   assert.equal(env.poller.state.inFlight, false);

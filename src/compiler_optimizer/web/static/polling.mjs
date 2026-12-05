@@ -6,7 +6,13 @@ const STAGES = new Set(['queued', 'baseline', 'analyzing', 'checking_workloads',
 const TRANSIENT = new Set([429, 500, 503, 504]);
 const ERROR_CODES = new Set(['invalid_request', 'task_not_found', 'backend_unavailable',
   'deadline_exceeded', 'integrity_error', 'incompatible_backend', 'rate_limited', 'internal_error']);
-const SESSION_MS = 10 * 60 * 1000;
+// Read every 2 s for the first 10 minutes, then every 15 s: a cloud run can take longer
+// than 10 minutes, and the slower rate keeps a long-open page cheap. A tab left open
+// stops reading after 2 hours until the visitor selects Resume polling.
+const FAST_MS = 10 * 60 * 1000;
+const FAST_INTERVAL_MS = 2000;
+const SLOW_INTERVAL_MS = 15000;
+const SESSION_MS = 2 * 60 * 60 * 1000;
 
 export function retryAfter(value, now) {
   if (!value) return 0;
@@ -72,6 +78,7 @@ export class TaskPoller {
   beginSession() {
     this.clearTimer(this.sessionTimer);
     this.deadline = this.now() + SESSION_MS;
+    this.fastUntil = this.now() + FAST_MS;
     this.sessionTimer = this.setTimer(() => this.expire(), SESSION_MS);
   }
 
@@ -163,7 +170,10 @@ export class TaskPoller {
       this.failures = 0; this.earliestRetry = 0;
       const change = {task, lastReadAt: this.now(), stale: false, connection: 'connected', errorCode: null};
       if (TERMINAL.has(task.state)) this.finish(change);
-      else { this.emit(change); delay = 2000; }
+      else {
+        this.emit(change);
+        delay = this.now() < this.fastUntil ? FAST_INTERVAL_MS : SLOW_INTERVAL_MS;
+      }
     } catch (error) {
       if (generation !== this.generation) return;
       if (error.message === 'incompatible_backend' && !error.transient) {

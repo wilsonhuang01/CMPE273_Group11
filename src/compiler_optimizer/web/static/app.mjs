@@ -86,7 +86,7 @@ function showTask(state) {
     state.task?.result?.outcome === 'baseline_retained' ? 'Completed — original code kept.' :
     state.task?.result?.outcome === 'candidate_selected' ? 'Completed — an improved candidate was selected.' : lifecycle[state.task?.state];
   // Say why updates stopped in the banner itself; the details section starts collapsed.
-  const note = state.connection === 'timed_out' ? ' Updates paused after 10 minutes; select Resume polling to check again.' :
+  const note = state.connection === 'timed_out' ? ' Updates paused after 2 hours; select Resume polling to check again.' :
     state.stale ? ' Last known status; this information is stale.' : '';
   text('task-status', state.task ? `${statusText}${note}` : state.connection === 'not_found' ?
     'Task not found. Check the task link; this page does not start a new task.' : 'Task status unavailable.');
@@ -107,7 +107,7 @@ function showTask(state) {
     connecting: 'Connecting to the task service…', connected: 'Connected',
     disconnected: readErrors[state.errorCode] || 'Connection lost. Retrying status reads automatically.',
     paused: 'Polling paused while this page is hidden. It resumes when you return.',
-    timed_out: 'Polling paused after 10 minutes. Your task can still be running. Select Resume polling to continue reading this task.',
+    timed_out: 'Polling paused after 2 hours. Your task can still be running. Select Resume polling to continue reading this task.',
     not_found: 'Task not found in this environment. Check the task link or ask the operator. This does not start another task.',
     error: readErrors[state.errorCode] || 'Status cannot be read. Contact the operator or retry this read.',
     stopped: 'Polling stopped.',
