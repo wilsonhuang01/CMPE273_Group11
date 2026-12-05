@@ -211,8 +211,25 @@ def seed_broker_secret(client, name, username, bootstrap, log=print):
     return current == {"username": username, "password": bootstrap}
 
 
+def wait_no_pending(client, name, *, timeout=300, poll=5, sleep=time.sleep):
+    """Wait out a rotation in progress, such as the test Secrets Manager runs right after
+    rotation is configured; a new rotation is refused while an AWSPENDING version exists."""
+    deadline = time.monotonic() + timeout
+    while True:
+        stages = client.describe_secret(SecretId=name).get("VersionIdsToStages", {})
+        if not any("AWSPENDING" in labels for labels in stages.values()):
+            return
+        if time.monotonic() > deadline:
+            raise InfraError(
+                f"{name} still has an AWSPENDING version after {timeout}s; check the rotation "
+                "function's log group under /<project>/<env>/lambda/"
+            )
+        sleep(poll)
+
+
 def rotate_and_wait(client, name, *, timeout=900, poll=5, sleep=time.sleep, log=print):
     """Start a rotation and wait until its new version is AWSCURRENT."""
+    wait_no_pending(client, name, sleep=sleep, poll=poll)
     version = client.rotate_secret(SecretId=name, RotateImmediately=True)["VersionId"]
     deadline = time.monotonic() + timeout
     while True:

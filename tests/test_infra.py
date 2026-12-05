@@ -337,3 +337,22 @@ def test_rotation_is_configured_only_once_the_secrets_have_values():
     assert "for_each = var.credentials_seeded ?" in rotation
     workers = (ROOT / "infra/aws/environment/workers.tf").read_text()
     assert 'wait_for_capacity_timeout = "0"' in workers
+
+
+class PendingThenClear:
+    def __init__(self, pending_polls):
+        self.polls, self.pending_polls = 0, pending_polls
+
+    def describe_secret(self, SecretId):
+        self.polls += 1
+        if self.polls <= self.pending_polls:
+            return {"VersionIdsToStages": {"a": ["AWSCURRENT"], "t": ["AWSPENDING"]}}
+        return {"VersionIdsToStages": {"a": ["AWSCURRENT"]}}
+
+
+def test_a_rotation_waits_for_the_configuration_test_to_finish():
+    client = PendingThenClear(pending_polls=2)
+    infra.wait_no_pending(client, "s", sleep=lambda _: None)
+    assert client.polls == 3
+    with pytest.raises(infra.InfraError, match="AWSPENDING"):
+        infra.wait_no_pending(PendingThenClear(10**6), "s", timeout=0, sleep=lambda _: None)
