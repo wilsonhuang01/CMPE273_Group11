@@ -88,6 +88,8 @@ function showTask(state) {
   text('task-status', state.task ? `${statusText}${state.stale ? ' Last known status; this information is stale.' : ''}` : 'Task status unavailable.');
   $('task-status').setAttribute('data-state', state.task?.reason === 'user_stopped' ? 'cancelled' : state.task?.state || 'unknown');
   const stages = {queued: 'Waiting to start', baseline: 'Verifying the original program',
+    analyzing: 'Analyzing what the original code does',
+    checking_workloads: 'Checking workloads and collecting baseline evidence',
     optimizing: 'Generating and evaluating candidates', compiling: 'Compiling code',
     collecting_candidates: 'Generating and evaluating candidates', completed: 'Finished',
     failed: 'Stopped', retry_wait: 'Waiting to retry'};
@@ -185,8 +187,8 @@ function preview() {
   $('description').textContent = item?.description || 'No bundled examples are available.';
   $('target').textContent = item?.target ? `${item.target} · native CPU` : 'Unavailable';
   $('backend').textContent = ({deterministic: 'Built-in optimization rules',
-    replay: 'Previously recorded model replies', model: 'Model agents',
-    unavailable: 'Available after the agents finish'})[item?.backend] || 'Available after the agents finish';
+    replay: 'Previously recorded model replies', model: 'Model agents'})[item?.backend] ||
+    'Reported when agent activity is recorded';
   $('qualification').textContent = item?.performance_qualified ? 'Verified performance evidence is available' : 'Measured during the run';
   $('availability').textContent = saved ? 'Choose New run to start another optimization.' : item?.ready ? 'Ready to run on the available target.' :
     item?.unavailable_reason || 'No execution target is ready. Check the coordinator, then reload examples.';

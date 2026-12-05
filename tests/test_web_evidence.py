@@ -197,6 +197,55 @@ def test_retained_result_uses_immutable_report_and_separates_candidate_measureme
     assert "secret/raw-text" not in json.dumps(task)
 
 
+@pytest.mark.parametrize("has_details", [True, False])
+@pytest.mark.parametrize(("verdict", "outcome"), [("reject", "rejected"), ("abstain", "abstained")])
+def test_task_exposes_recorded_critic_explanation(snapshot, has_details, verdict, outcome):
+    s = snapshot
+    review = s["evaluation"]["reviews"]["critic"]
+    review.pop("summary")
+    review["verdict"] = verdict
+    findings = [
+        {"severity": "warning", "message": "The supplied tests omit negative inputs."},
+        {"severity": "info", "message": "The checked inputs match."},
+    ]
+    blocking = ["read_count accepts `< 0`.", "The empty-input case can read past the array."]
+    if verdict == "reject":
+        findings.extend({"severity": "error", "message": message} for message in blocking)
+    if has_details:
+        review.update(
+            summary="The change removes an input check.\n\u202e",
+            findings=findings,
+        )
+    s["row"].update(
+        reasons=["review_veto_or_abstention"],
+        votes={"critic": verdict},
+        evaluation=s["put"](s["evaluation"], "candidate-evaluation", s["proposal_id"]),
+    )
+    s["row"].pop("benchmark_report")
+    s["publish"]()
+    response = TestClient(create_app(s["adapter"])).get(f"/api/v1/tasks/{s['task_id']}")
+    assert response.status_code == 200, response.text
+    task = response.json()
+    validate("task", task)
+    [critic] = [
+        check
+        for check in task["result"]["candidates"][0]["checks"]
+        if check["name"] == "critic reviewer"
+    ]
+    expected = {
+        "name": "critic reviewer",
+        "outcome": outcome,
+        "reason": None,
+    }
+    if has_details:
+        expected["review_summary"] = "The change removes an input check."
+        if verdict == "reject":
+            expected["blocking_findings"] = blocking
+        else:
+            expected["review_findings"] = findings
+    assert critic == expected
+
+
 @pytest.mark.parametrize("objective", ["runtime", "memory"])
 def test_measurement_variability_statistics_and_frozen_limits_are_exposed(snapshot, objective):
     from compiler_optimizer.shared.benchmarking import BenchmarkPlan

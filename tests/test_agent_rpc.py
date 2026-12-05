@@ -199,15 +199,23 @@ def test_stopped_generator_consumes_one_durable_attempt_without_execution(tmp_pa
 
 def test_stopped_reviewer_cannot_reach_measurement(tmp_path, agents):
     _, settings, endpoints = agents
-    settings = replace(
-        settings,
-        agent_endpoints=json.dumps({**endpoints, "correctness": f"127.0.0.1:{free_port()}"}),
-        agent_timeout_seconds=0.1,
-    )
-    repo, _, task, coordinator, _ = pipeline(tmp_path, settings)
-    with pytest.raises(AgentUnavailable):
-        coordinator.run(task)
+    # Reserve the port without listening so the reviewer fails at connection time.
+    # The working generator needs its normal budget to upload and download artifacts.
+    with socket.socket() as offline_reviewer:
+        offline_reviewer.bind(("127.0.0.1", 0))
+        port = offline_reviewer.getsockname()[1]
+        settings = replace(
+            settings,
+            agent_endpoints=json.dumps({**endpoints, "correctness": f"127.0.0.1:{port}"}),
+        )
+        repo, _, task, coordinator, _ = pipeline(tmp_path, settings)
+        with pytest.raises(AgentUnavailable, match="UNAVAILABLE"):
+            coordinator.run(task)
     assert not repo.list_benchmarks(task) and repo.get_decision(task) is None
+    assert [(r["role"], r["status"]) for r in repo.list_agent_rpc_calls(task)] == [
+        (pb.PERFORMANCE, "completed"),
+        (pb.CORRECTNESS, "failed"),
+    ]
     reviews = [r for r in repo.list_agent_iterations(task) if r["role"] == pb.CORRECTNESS]
     assert [r["status"] for r in reviews] == ["failed"]
 
@@ -486,12 +494,20 @@ def test_submission_dispatcher_uses_frozen_rpc_mode_and_preserves_acceptance(
     assert owner.run_once()
     assert repo.get_task(task)["status"] == "completed"
     calls = repo.list_agent_rpc_calls(task)
-    assert calls
+    assert calls[0]["operation_id"] == "analyze-snippet"
+    assert repo.snippet_analysis(task)["status"] == (
+        "model_disabled" if available else "unavailable"
+    )
+    candidate_calls = calls[1:]
     if available:
-        assert len(calls) == 4 and all(c["status"] == "completed" for c in calls)
+        assert calls[0]["status"] == "completed"
+        assert len(candidate_calls) == 4 and all(
+            c["status"] == "completed" for c in candidate_calls
+        )
         assert repo.selection_report(task)[1]["status"] == "selected"
     else:
-        assert [c["status"] for c in calls] == ["failed"]
+        assert calls[0]["status"] == "failed"
+        assert [c["status"] for c in candidate_calls] == ["failed"]
         assert not repo.list_benchmarks(task)
         assert repo.selection_report(task)[1]["status"] == "retained_baseline"
 

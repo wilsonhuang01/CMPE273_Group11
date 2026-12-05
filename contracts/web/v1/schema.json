@@ -106,7 +106,7 @@
           "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
         },
         "example_id": {
-          "enum": ["sum-array", "dot-product", "array-stats", "matrix-multiply", "prefix-sum", "histogram", "insertion-sort", "linear-search", "convolution", "sum-array-slow", "prefix-sum-slow", "distinct-count-slow", "inversion-count-slow"]
+          "$ref": "#/$defs/example_id"
         },
         "example_sha256": {
           "type": "string",
@@ -232,6 +232,35 @@
               "type": "null"
             }
           ]
+        },
+        "review_summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "blocking_findings": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048
+          }
+        },
+        "review_findings": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "severity": {"enum": ["info", "warning", "error"]},
+              "message": {"type": "string", "minLength": 1, "maxLength": 2048}
+            },
+            "required": ["severity", "message"]
+          }
         }
       },
       "required": [
@@ -852,7 +881,7 @@
         "example_id": {
           "anyOf": [
             {
-              "enum": ["sum-array", "dot-product", "array-stats", "matrix-multiply", "prefix-sum", "histogram", "insertion-sort", "linear-search", "convolution", "sum-array-slow", "prefix-sum-slow", "distinct-count-slow", "inversion-count-slow"]
+              "$ref": "#/$defs/example_id"
             },
             {
               "type": "null"
@@ -1032,12 +1061,20 @@
         }
       ]
     },
+    "example_id": {
+      "enum": [
+        "sum-array", "dot-product", "array-stats", "matrix-multiply", "prefix-sum",
+        "histogram", "insertion-sort", "linear-search", "convolution", "sum-array-slow",
+        "prefix-sum-slow", "distinct-count-slow", "inversion-count-slow",
+        "sum-array-unused-variables", "count-negatives-reparsed"
+      ]
+    },
     "example": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
         "id": {
-          "enum": ["sum-array", "dot-product", "array-stats", "matrix-multiply", "prefix-sum", "histogram", "insertion-sort", "linear-search", "convolution", "sum-array-slow", "prefix-sum-slow", "distinct-count-slow", "inversion-count-slow"]
+          "$ref": "#/$defs/example_id"
         },
         "label": {
           "type": "string",

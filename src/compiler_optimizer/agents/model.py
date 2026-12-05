@@ -71,6 +71,10 @@ class ModelOutputError(ContractError):
     """The model replied, but not with the structured output its role requires."""
 
 
+class ModelReplyTruncated(ModelOutputError):
+    """The provider reported that generation reached its output token cap."""
+
+
 @dataclass(frozen=True)
 class ModelReply:
     text: str
@@ -112,6 +116,11 @@ class ModelConfig:
     max_tokens_per_task: int = 200_000
     replay_directory: Path | None = None
     record_directory: Path | None = None
+    output_token_ceiling: int | None = None
+
+    @property
+    def retry_token_ceiling(self):
+        return self.output_token_ceiling or max(self.max_output_tokens, 8192)
 
     @property
     def enabled(self):
@@ -125,6 +134,7 @@ class ModelConfig:
             raise ValueError("MODEL_PROVIDER must be none, bedrock or replay")
         model_id = env.get("MODEL_ID", "")
         region = env.get("MODEL_REGION") or env.get("AWS_REGION") or env.get("AWS_DEFAULT_REGION")
+        output_tokens = _bounded(env, "MODEL_MAX_OUTPUT_TOKENS", 4096, 256, 16384, int)
         config = cls(
             provider=provider,
             model_id=model_id,
@@ -132,7 +142,12 @@ class ModelConfig:
             timeout_seconds=_bounded(env, "MODEL_TIMEOUT_SECONDS", 60, 1, 115),
             max_retries=_bounded(env, "MODEL_MAX_RETRIES", 2, 0, 5, int),
             max_repairs=_bounded(env, "MODEL_MAX_REPAIRS", 1, 0, 3, int),
-            max_output_tokens=_bounded(env, "MODEL_MAX_OUTPUT_TOKENS", 4096, 256, 16384, int),
+            max_output_tokens=output_tokens,
+            output_token_ceiling=(
+                _bounded(env, "MODEL_OUTPUT_TOKEN_CEILING", 8192, output_tokens, 16384, int)
+                if env.get("MODEL_OUTPUT_TOKEN_CEILING")
+                else None
+            ),
             temperature=_bounded(env, "MODEL_TEMPERATURE", 0, 0, 1),
             max_calls_per_task=_bounded(env, "MODEL_MAX_CALLS_PER_TASK", 12, 1, 100, int),
             max_tokens_per_task=_bounded(
@@ -366,8 +381,13 @@ class ModelClient:
         self.config, self.provider, self.ledger, self.role = config, provider, ledger, role_name
         self.backend_name = backend_name(provider.name, config.model_id)
 
-    def complete(self, task_id, purpose, system, messages):
+    def complete(self, task_id, purpose, system, messages, *, max_output_tokens=None):
         config = self.config
+        output_tokens = config.max_output_tokens if max_output_tokens is None else max_output_tokens
+        require(
+            config.max_output_tokens <= output_tokens <= config.retry_token_ceiling,
+            "model output token cap exceeds configured bounds",
+        )
         prompt = prompt_record(config.model_id, system, messages)
         require(len(prompt) <= MAX_PROMPT_BYTES, "model prompt exceeds 256 KiB")
         for attempt in range(config.max_retries + 1):
@@ -402,7 +422,7 @@ class ModelClient:
                     config.model_id,
                     system,
                     messages,
-                    max_tokens=config.max_output_tokens,
+                    max_tokens=output_tokens,
                     temperature=config.temperature,
                     timeout=timeout,
                 )
@@ -420,8 +440,10 @@ class ModelClient:
                 finish("failed", reply=reply, error="reply too large")
                 raise ModelOutputError("model reply exceeds 512 KiB")
             if reply.stop_reason == "max_tokens":
-                finish("failed", reply=reply, error="reply truncated")
-                raise ModelOutputError("model reply was truncated at the output token limit")
+                finish("failed", reply=reply, error=f"reply truncated at {output_tokens} tokens")
+                raise ModelReplyTruncated(
+                    f"model reply was truncated at the {output_tokens}-token output limit"
+                )
             finish("completed", reply=reply)
             return reply
         raise AssertionError("unreachable")

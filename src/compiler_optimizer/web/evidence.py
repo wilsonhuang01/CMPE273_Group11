@@ -52,6 +52,12 @@ def safe_text(value):
     )
 
 
+def review_text(value, limit):
+    if not isinstance(value, str):
+        return ""
+    return " ".join("".join(char if char.isprintable() else " " for char in value[:limit]).split())
+
+
 class Evidence:
     def __init__(self, directory, task_id):
         self.directory, self.task_id = directory, task_id
@@ -376,9 +382,33 @@ class Evidence:
                         raise ValueError("unsupported verdict")
                     if role in row.get("votes", {}):
                         require(row["votes"][role] == review["verdict"], "review verdict mismatch")
-                    item["checks"].append(
-                        {"name": role + " reviewer", "outcome": verdict, "reason": None}
-                    )
+                    check = {"name": role + " reviewer", "outcome": verdict, "reason": None}
+                    if role == "critic" and verdict in ("rejected", "abstained"):
+                        summary = review_text(review.get("summary"), 4096)
+                        if summary:
+                            check["review_summary"] = summary
+                        findings = review.get("findings")
+                        if isinstance(findings, list):
+                            severities = (
+                                ("error",)
+                                if verdict == "rejected"
+                                else ("error", "warning", "info")
+                            )
+                            messages = [
+                                {"severity": finding["severity"], "message": message}
+                                for finding in findings[:64]
+                                if isinstance(finding, dict)
+                                and finding.get("severity") in severities
+                                and (message := review_text(finding.get("message"), 2048))
+                            ]
+                            if messages:
+                                if verdict == "rejected":
+                                    check["blocking_findings"] = [
+                                        item["message"] for item in messages
+                                    ]
+                                else:
+                                    check["review_findings"] = messages
+                    item["checks"].append(check)
             if row.get("benchmark_report"):
                 benchmark = self.read(row["benchmark_report"])
                 require(
@@ -466,7 +496,9 @@ class Evidence:
         result = []
         for workload, values in analysis.get("cases", {}).items():
             label(workload)
-            pairs = raw.get("cases", {}).get(workload, {}).get("pairs", [])
+            workload_evidence = raw.get("cases", {}).get(workload, {})
+            pairs = workload_evidence.get("pairs", [])
+            shape = workload_evidence.get("shape")
             repetitions = len(pairs) if pairs else None
             valid = (
                 comparable
@@ -504,6 +536,11 @@ class Evidence:
             result.append(
                 {
                     "workload": workload,
+                    **(
+                        {"workload_shape": " ".join(shape.split())[:240]}
+                        if isinstance(shape, str)
+                        else {}
+                    ),
                     "runtime": runtime,
                     "peak_memory": memory,
                     "runtime_variability": metric(values, "relative_mad", "%", 100, repetitions)

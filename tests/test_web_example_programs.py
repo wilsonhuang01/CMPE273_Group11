@@ -26,6 +26,8 @@ BENCHMARK_SIZES = {
     "prefix-sum-slow": 16384,
     "distinct-count-slow": 16384,
     "inversion-count-slow": 16384,
+    "sum-array-unused-variables": 16384,
+    "count-negatives-reparsed": 16384,
 }
 
 
@@ -37,6 +39,7 @@ def test_bundled_program(name, tmp_path):
     folder = ROOT / name
     package = read_package(folder)  # Validate manifest, package size, and fixture references.
     manifest = json.loads(package.files["submission.json"])
+    assert len(manifest["benchmark_test_ids"]) == 3
     for case in manifest["tests"]:
         if case["id"] not in manifest["benchmark_test_ids"]:
             continue

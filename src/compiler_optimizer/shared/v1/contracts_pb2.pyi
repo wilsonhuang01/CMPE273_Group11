@@ -186,7 +186,7 @@ class Submission(_message.Message):
     def __init__(self, meta: _Optional[_Union[Metadata, _Mapping]] = ..., manifest: _Optional[_Union[SubmissionManifest, _Mapping]] = ..., package: _Optional[_Union[ArtifactRef, _Mapping]] = ..., source: _Optional[_Union[SourceVersion, _Mapping]] = ..., compiler: _Optional[_Union[CompilerSettings, _Mapping]] = ..., strictness_policy: _Optional[str] = ..., custom_policy_json: _Optional[str] = ...) -> None: ...
 
 class OptimizationRequest(_message.Message):
-    __slots__ = ("meta", "proposal_id", "role", "manifest", "source", "compiler", "replay_patch", "revision_context_json")
+    __slots__ = ("meta", "proposal_id", "role", "manifest", "source", "compiler", "replay_patch", "revision_context_json", "behavior_context_json", "baseline_profile_json")
     META_FIELD_NUMBER: _ClassVar[int]
     PROPOSAL_ID_FIELD_NUMBER: _ClassVar[int]
     ROLE_FIELD_NUMBER: _ClassVar[int]
@@ -195,6 +195,8 @@ class OptimizationRequest(_message.Message):
     COMPILER_FIELD_NUMBER: _ClassVar[int]
     REPLAY_PATCH_FIELD_NUMBER: _ClassVar[int]
     REVISION_CONTEXT_JSON_FIELD_NUMBER: _ClassVar[int]
+    BEHAVIOR_CONTEXT_JSON_FIELD_NUMBER: _ClassVar[int]
+    BASELINE_PROFILE_JSON_FIELD_NUMBER: _ClassVar[int]
     meta: Metadata
     proposal_id: str
     role: AgentRole
@@ -203,7 +205,9 @@ class OptimizationRequest(_message.Message):
     compiler: CompilerSettings
     replay_patch: ArtifactRef
     revision_context_json: str
-    def __init__(self, meta: _Optional[_Union[Metadata, _Mapping]] = ..., proposal_id: _Optional[str] = ..., role: _Optional[_Union[AgentRole, str]] = ..., manifest: _Optional[_Union[SubmissionManifest, _Mapping]] = ..., source: _Optional[_Union[SourceVersion, _Mapping]] = ..., compiler: _Optional[_Union[CompilerSettings, _Mapping]] = ..., replay_patch: _Optional[_Union[ArtifactRef, _Mapping]] = ..., revision_context_json: _Optional[str] = ...) -> None: ...
+    behavior_context_json: str
+    baseline_profile_json: str
+    def __init__(self, meta: _Optional[_Union[Metadata, _Mapping]] = ..., proposal_id: _Optional[str] = ..., role: _Optional[_Union[AgentRole, str]] = ..., manifest: _Optional[_Union[SubmissionManifest, _Mapping]] = ..., source: _Optional[_Union[SourceVersion, _Mapping]] = ..., compiler: _Optional[_Union[CompilerSettings, _Mapping]] = ..., replay_patch: _Optional[_Union[ArtifactRef, _Mapping]] = ..., revision_context_json: _Optional[str] = ..., behavior_context_json: _Optional[str] = ..., baseline_profile_json: _Optional[str] = ...) -> None: ...
 
 class AgentProvenance(_message.Message):
     __slots__ = ("schema_version", "role", "service_id", "backend", "request_sha256", "response_sha256", "release")
@@ -276,7 +280,7 @@ class Proposal(_message.Message):
     def __init__(self, meta: _Optional[_Union[Metadata, _Mapping]] = ..., proposal_id: _Optional[str] = ..., role: _Optional[_Union[AgentRole, str]] = ..., source: _Optional[_Union[SourceVersion, _Mapping]] = ..., rationale: _Optional[str] = ..., transformation: _Optional[str] = ..., compiler: _Optional[_Union[CompilerSettings, _Mapping]] = ..., structured_patch: _Optional[_Union[ArtifactRef, _Mapping]] = ..., agent_provenance: _Optional[_Union[AgentProvenance, _Mapping]] = ..., ir: _Optional[_Union[IRPassProposal, _Mapping]] = ...) -> None: ...
 
 class VerificationJob(_message.Message):
-    __slots__ = ("meta", "job_id", "baseline", "proposal_id", "source", "manifest", "compiler", "attempt", "deadline_unix_ms", "additional_test_ids", "verification_plan", "verification_inputs", "ir")
+    __slots__ = ("meta", "job_id", "baseline", "proposal_id", "source", "manifest", "compiler", "attempt", "deadline_unix_ms", "additional_test_ids", "verification_plan", "verification_inputs", "ir", "generated_benchmark_test_ids")
     META_FIELD_NUMBER: _ClassVar[int]
     JOB_ID_FIELD_NUMBER: _ClassVar[int]
     BASELINE_FIELD_NUMBER: _ClassVar[int]
@@ -290,6 +294,7 @@ class VerificationJob(_message.Message):
     VERIFICATION_PLAN_FIELD_NUMBER: _ClassVar[int]
     VERIFICATION_INPUTS_FIELD_NUMBER: _ClassVar[int]
     IR_FIELD_NUMBER: _ClassVar[int]
+    GENERATED_BENCHMARK_TEST_IDS_FIELD_NUMBER: _ClassVar[int]
     meta: Metadata
     job_id: str
     baseline: bool
@@ -303,7 +308,8 @@ class VerificationJob(_message.Message):
     verification_plan: ArtifactRef
     verification_inputs: ArtifactRef
     ir: IRPassProposal
-    def __init__(self, meta: _Optional[_Union[Metadata, _Mapping]] = ..., job_id: _Optional[str] = ..., baseline: bool = ..., proposal_id: _Optional[str] = ..., source: _Optional[_Union[SourceVersion, _Mapping]] = ..., manifest: _Optional[_Union[SubmissionManifest, _Mapping]] = ..., compiler: _Optional[_Union[CompilerSettings, _Mapping]] = ..., attempt: _Optional[int] = ..., deadline_unix_ms: _Optional[int] = ..., additional_test_ids: _Optional[_Iterable[str]] = ..., verification_plan: _Optional[_Union[ArtifactRef, _Mapping]] = ..., verification_inputs: _Optional[_Union[ArtifactRef, _Mapping]] = ..., ir: _Optional[_Union[IRPassProposal, _Mapping]] = ...) -> None: ...
+    generated_benchmark_test_ids: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, meta: _Optional[_Union[Metadata, _Mapping]] = ..., job_id: _Optional[str] = ..., baseline: bool = ..., proposal_id: _Optional[str] = ..., source: _Optional[_Union[SourceVersion, _Mapping]] = ..., manifest: _Optional[_Union[SubmissionManifest, _Mapping]] = ..., compiler: _Optional[_Union[CompilerSettings, _Mapping]] = ..., attempt: _Optional[int] = ..., deadline_unix_ms: _Optional[int] = ..., additional_test_ids: _Optional[_Iterable[str]] = ..., verification_plan: _Optional[_Union[ArtifactRef, _Mapping]] = ..., verification_inputs: _Optional[_Union[ArtifactRef, _Mapping]] = ..., ir: _Optional[_Union[IRPassProposal, _Mapping]] = ..., generated_benchmark_test_ids: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class WorkerHeartbeat(_message.Message):
     __slots__ = ("meta", "worker_id", "incarnation_id", "sequence", "state", "current_job_id", "targets")
@@ -472,18 +478,20 @@ class AgentIdentity(_message.Message):
     def __init__(self, role: _Optional[_Union[AgentRole, str]] = ..., service_id: _Optional[str] = ..., backend: _Optional[str] = ..., release: _Optional[str] = ...) -> None: ...
 
 class PackageUploadHeader(_message.Message):
-    __slots__ = ("meta", "package", "target", "strictness_policy", "custom_policy_json")
+    __slots__ = ("meta", "package", "target", "strictness_policy", "custom_policy_json", "website_task")
     META_FIELD_NUMBER: _ClassVar[int]
     PACKAGE_FIELD_NUMBER: _ClassVar[int]
     TARGET_FIELD_NUMBER: _ClassVar[int]
     STRICTNESS_POLICY_FIELD_NUMBER: _ClassVar[int]
     CUSTOM_POLICY_JSON_FIELD_NUMBER: _ClassVar[int]
+    WEBSITE_TASK_FIELD_NUMBER: _ClassVar[int]
     meta: Metadata
     package: ArtifactRef
     target: str
     strictness_policy: str
     custom_policy_json: str
-    def __init__(self, meta: _Optional[_Union[Metadata, _Mapping]] = ..., package: _Optional[_Union[ArtifactRef, _Mapping]] = ..., target: _Optional[str] = ..., strictness_policy: _Optional[str] = ..., custom_policy_json: _Optional[str] = ...) -> None: ...
+    website_task: bool
+    def __init__(self, meta: _Optional[_Union[Metadata, _Mapping]] = ..., package: _Optional[_Union[ArtifactRef, _Mapping]] = ..., target: _Optional[str] = ..., strictness_policy: _Optional[str] = ..., custom_policy_json: _Optional[str] = ..., website_task: bool = ...) -> None: ...
 
 class PackageUploadFrame(_message.Message):
     __slots__ = ("header", "data")

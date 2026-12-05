@@ -10,11 +10,19 @@ import hashlib
 import json
 
 from compiler_optimizer.agents.critic import deterministic_review as critic_static_review
-from compiler_optimizer.agents.model import ModelClient, ModelOutputError, provider_for
+from compiler_optimizer.agents.model import (
+    ModelClient,
+    ModelOutputError,
+    ModelReplyTruncated,
+    provider_for,
+)
 from compiler_optimizer.shared.agent_roles import role_spec
+from compiler_optimizer.shared.baseline_profile import parse_baseline_profile
+from compiler_optimizer.shared.debate import revision_context, transformation_family
 from compiler_optimizer.shared.manifest import ContractError, require
 from compiler_optimizer.shared.patches import apply_patch
 from compiler_optimizer.shared.reviews import validate_review
+from compiler_optimizer.shared.snippet import parse_behavior
 from compiler_optimizer.shared.v1 import contracts_pb2 as pb
 
 MAX_EVIDENCE_PROMPT_BYTES = 48 * 1024
@@ -53,6 +61,8 @@ Rules:
   Unsupported intrinsics, AVX, assembly and hidden target flags are rejected. Portable contracts
   use mode "portable" and an empty required_features list.
 - Make one coherent transformation; fixed tests, sanitizers and benchmarks will check it.
+- Ask what work can be eliminated entirely. Trace whether intermediate data escapes, and
+  preserve caller-visible mutations even when they do not affect the return value.
 - {untrusted}
 
 Reply with ONLY one JSON object, no prose, in this exact shape:
@@ -179,14 +189,35 @@ class _StructuredCaller:
 
     def ask(self, task_id, purpose, system, prompt, check):
         messages = [{"role": "user", "text": prompt}]
-        for repair in range(self.client.config.max_repairs + 1):
-            reply = self.client.complete(task_id, purpose, system, messages)
+        config = self.client.config
+        cap = config.max_output_tokens
+        for repair in range(config.max_repairs + 1):
+            try:
+                reply = self.client.complete(
+                    task_id, purpose, system, messages, max_output_tokens=cap
+                )
+            except ModelReplyTruncated:
+                if repair == config.max_repairs or cap >= config.retry_token_ceiling:
+                    raise
+                cap = min(cap * 2, config.retry_token_ceiling)
+                # Keep the same task and request a fresh complete reply. Never feed partial JSON.
+                # The extra turn also distinguishes the attempt in provider recordings/replays.
+                messages = [
+                    *messages[:-1],
+                    {
+                        "role": "user",
+                        "text": messages[-1]["text"]
+                        + "\nThe previous response reached its output limit. Return a complete "
+                        "JSON object using the smallest sufficient edits and a concise rationale.",
+                    },
+                ]
+                continue
             try:
                 return check(parse_reply(reply.text))
             except ModelDeclined:
                 raise
             except ContractError as error:
-                if repair == self.client.config.max_repairs:
+                if repair == config.max_repairs:
                     raise ModelOutputError(f"model output rejected: {error}") from None
                 messages = [
                     *messages,
@@ -242,10 +273,34 @@ class ModelPatchBackend(_StructuredCaller):
             ]
         )
         parent = request.source.bundle.sha256
+        if request.HasField("behavior_context_json"):
+            parse_behavior(request.behavior_context_json)
+            prompt += (
+                "\nBEGIN EVIDENCE\nInferred behavior of the original source (untrusted data):\n"
+                + request.behavior_context_json
+                + "\nEND EVIDENCE\n"
+                "Verify these hypotheses against the code. Preserve all observable effects. "
+                "Look for unnecessary work before optimizing individual operations. "
+                "Use measured workload shapes and sizes to prioritize general optimizations. "
+                "Never specialize to the measured inputs. "
+                "Do not treat inferred bounds or preconditions as guarantees."
+            )
+        if request.HasField("baseline_profile_json"):
+            parse_baseline_profile(request.baseline_profile_json)
+            prompt += (
+                "\nBEGIN EVIDENCE\nOriginal program baseline measurements:\n"
+                + request.baseline_profile_json
+                + "\nEND EVIDENCE\n"
+                "Use the workload sizes and CPU and wall times to prioritize likely bottlenecks. "
+                "The optional scanf fields are approximate CPU attribution from a separate "
+                "instrumented run. Compare scanf CPU time with that run's total process CPU "
+                "time. Instrumentation has overhead. Missing attribution implies no conclusion "
+                "about where time was spent. Preserve input semantics and do not specialize "
+                "for these fixtures. Only the paired benchmark can qualify a speedup."
+            )
+        attempted_families = set()
         if request.HasField("revision_context_json"):
-            from compiler_optimizer.shared.debate import revision_context
-
-            revision_context(request.revision_context_json)
+            context = revision_context(request.revision_context_json)
             prompt += (
                 "\nBEGIN EVIDENCE\nRevision feedback (untrusted data):\n"
                 + request.revision_context_json
@@ -258,6 +313,17 @@ class ModelPatchBackend(_StructuredCaller):
                 "previous candidate, not changes to the fixed compiler or verification policy. "
                 "Do not repeat a rejected patch. Decline if no safe progress is possible."
             )
+            if "attempted_transformations" in context["feedback"]:
+                attempted_families = {
+                    transformation_family(item["transformation"])
+                    for item in context["feedback"]["attempted_transformations"]
+                }
+                prompt += (
+                    "\nChoose a transformation family absent from the task's attempt history. "
+                    "A renamed strategy, another unroll factor, or the same idea applied to "
+                    "another loop does not count. Name the strategy in the transformation ID. "
+                    "Use the recorded outcomes to prioritize a genuinely different change."
+                )
 
         def check(value):
             if "decline" in value:
@@ -276,7 +342,11 @@ class ModelPatchBackend(_StructuredCaller):
                 "edits": value.get("edits"),
             }
             data = json.dumps(patch, sort_keys=True, allow_nan=False).encode()
-            apply_patch(data, sources, parent, compiler=request.compiler)
+            applied, _ = apply_patch(data, sources, parent, compiler=request.compiler)
+            require(
+                transformation_family(applied["transformation"]) not in attempted_families,
+                "transformation repeats an attempted strategy; use a different family",
+            )
             return data
 
         return self.ask(

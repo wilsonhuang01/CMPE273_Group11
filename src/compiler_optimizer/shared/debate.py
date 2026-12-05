@@ -1,9 +1,35 @@
 """Operator-owned revision limits and a final corpus never included in agent prompts."""
 
 import json
+import re
 from dataclasses import asdict, dataclass
 
 from compiler_optimizer.shared.manifest import require
+
+
+def transformation_family(identifier):
+    """Canonicalize common spellings of a proposal's declared strategy."""
+    words = identifier.lower().replace("_", "-").split("-")
+    if any(word.startswith("buffer") for word in words) and {
+        "stdin",
+        "stdout",
+        "stdio",
+        "io",
+        "input",
+        "output",
+        "stream",
+    }.intersection(words):
+        return "io-buffering"
+    for prefixes, family in (
+        (("unroll",), "loop-unrolling"),
+        (("vectoriz", "simd"), "vectorization"),
+        (("fusion", "fuse"), "loop-fusion"),
+        (("tiling", "tile"), "loop-tiling"),
+        (("setvbuf",), "io-buffering"),
+    ):
+        if any(word.startswith(prefixes) for word in words):
+            return family
+    return "-".join(word for word in words if word and not re.fullmatch(r"v?\d+x?", word))
 
 
 def unique(pairs):
@@ -112,4 +138,14 @@ def revision_context(data):
         and SHA256.fullmatch(value["parent_source_sha256"]),
         "invalid revision source hash",
     )
+    if "attempted_transformations" in value["feedback"]:
+        history = value["feedback"]["attempted_transformations"]
+        require(isinstance(history, list) and len(history) <= 5, "invalid strategy history")
+        for attempt in history:
+            require(
+                isinstance(attempt, dict)
+                and set(attempt) == {"transformation", "rationale", "outcome"}
+                and all(isinstance(item, str) and len(item) <= 320 for item in attempt.values()),
+                "invalid attempted transformation",
+            )
     return value

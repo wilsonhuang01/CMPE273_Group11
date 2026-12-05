@@ -5,7 +5,9 @@ import time
 
 from compiler_optimizer.shared.debate import DebatePolicy, revision_context
 from compiler_optimizer.shared.manifest import require
+from compiler_optimizer.shared.v1 import contracts_pb2 as pb
 from compiler_optimizer.storage.errors import ConflictError, StateError
+from compiler_optimizer.workers.verification_plan import VerificationPlan
 
 
 class DebateStorage:
@@ -179,10 +181,18 @@ class DebateStorage:
             require(run["final_state"] == "running", "held-out evaluation must be claimed")
             if report["passed"] and run["final_proposal_id"] is not None:
                 policy = DebatePolicy.parse(self.artifacts.get(self._ref(db, run["policy_key"])))
+                member = self._selection_member(db, task_id, run["final_proposal_id"])
+                plan = VerificationPlan.parse(
+                    self.artifacts.get(pb.ArtifactRef(**member["verification_plan"]))
+                )
+                expected = [
+                    {"id": case["id"], "passed": True}
+                    for case in plan.workloads
+                    if case["kind"] == "holdout"
+                ] + [{"index": index, "passed": True} for index in range(len(policy.heldout_cases))]
                 require(
                     report.get("proposal_id") == run["final_proposal_id"]
-                    and len(report.get("cases", [])) == len(policy.heldout_cases)
-                    and all(c.get("passed") is True for c in report["cases"]),
+                    and report.get("cases") == expected,
                     "incomplete held-out pass",
                 )
             self._artifact(db, task_id, ref, "heldout-evaluation")

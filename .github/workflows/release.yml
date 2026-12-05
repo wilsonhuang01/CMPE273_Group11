@@ -92,18 +92,22 @@ jobs:
           esac
       - name: Build images
         run: |
-          for image in app compiler; do
-            file=Dockerfile; extra=()
-            if [ "$image" = compiler ]; then
-              file=docker/compiler.Dockerfile
-              extra=(--build-arg "EXECUTION_TARGET=${{ matrix.target }}")
-            fi
-            docker build --file "$file" --platform "${{ matrix.platform }}" \
-              --build-arg "RELEASE_VERSION=$VERSION" \
-              --build-arg "SOURCE_REVISION=$GITHUB_SHA" \
-              --build-arg BUILD_MODE=native "${extra[@]}" \
-              --tag "release/$image:candidate" .
-          done
+          build_args=(
+            --platform "${{ matrix.platform }}"
+            --build-arg "RELEASE_VERSION=$VERSION"
+            --build-arg "SOURCE_REVISION=$GITHUB_SHA"
+            --build-arg BUILD_MODE=native
+          )
+          docker build "${build_args[@]}" --file Dockerfile --tag release/app:candidate . &
+          app_build=$!
+          docker build "${build_args[@]}" --file docker/compiler.Dockerfile \
+            --build-arg "EXECUTION_TARGET=${{ matrix.target }}" --tag release/compiler:candidate . &
+          compiler_build=$!
+
+          build_status=0
+          wait "$app_build" || build_status=$?
+          wait "$compiler_build" || build_status=$?
+          exit "$build_status"
       - name: Validate the sandbox natively before publishing
         env:
           BASELINE_DOCKER_TESTS: "1"

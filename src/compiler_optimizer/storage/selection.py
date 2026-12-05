@@ -4,7 +4,11 @@ import json
 from dataclasses import asdict
 
 from compiler_optimizer.shared.agent_roles import role_spec
-from compiler_optimizer.shared.benchmarking import ENVIRONMENT_KEYS, BenchmarkPlan
+from compiler_optimizer.shared.benchmarking import (
+    ENVIRONMENT_KEYS,
+    BenchmarkPlan,
+    benchmark_test_ids,
+)
 from compiler_optimizer.shared.contracts import validate_proposal_for_request
 from compiler_optimizer.shared.manifest import ContractError, require
 from compiler_optimizer.shared.measurement import measurement_work
@@ -475,7 +479,7 @@ class SelectionStorage:
             statistics = weighted_statistics(
                 raw,
                 BenchmarkPlan.parse(self.artifacts.get(plan_ref)),
-                list(job.manifest.benchmark_test_ids),
+                benchmark_test_ids(job),
                 policy,
                 cohort_size,
             )

@@ -2,7 +2,7 @@ import {UUID} from './submission.mjs';
 
 const STATES = new Set(['queued', 'running', 'completed', 'failed', 'rejected']);
 const TERMINAL = new Set(['completed', 'failed', 'rejected']);
-const STAGES = new Set(['queued', 'baseline', 'optimizing', 'collecting_candidates', 'completed', 'failed']);
+const STAGES = new Set(['queued', 'baseline', 'analyzing', 'checking_workloads', 'optimizing', 'collecting_candidates', 'completed', 'failed']);
 const TRANSIENT = new Set([429, 500, 503, 504]);
 const ERROR_CODES = new Set(['invalid_request', 'task_not_found', 'backend_unavailable',
   'deadline_exceeded', 'integrity_error', 'incompatible_backend', 'rate_limited', 'internal_error']);

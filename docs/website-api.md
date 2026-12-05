@@ -89,6 +89,11 @@ supported alongside schema-v1 evaluations; its free-text message is never expose
 Reviewer verdicts are independent of actual test lists. Provider provenance remains
 unavailable when not established by task evidence.
 
+Rejected and abstained Critic checks can include `review_summary` from the
+verified candidate evaluation. Rejections can include `blocking_findings`, and
+abstentions can include `review_findings` with severity and message. These
+optional fields contain bounded plain text.
+
 Measurements are compared only within a stable paired execution environment,
 compiler and workload. Different workloads stay separate. Selected-result metrics
 remain null unless exactly one comparable selected-candidate workload is available.

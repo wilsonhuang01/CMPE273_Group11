@@ -17,6 +17,7 @@ from compiler_optimizer.workers.docker_runner import DockerRunner, Infrastructur
 from compiler_optimizer.workers.package import bundle, package_from_files, unbundle
 from compiler_optimizer.workers.targets import DEFAULT_IMAGES
 from compiler_optimizer.workers.verification_plan import VerificationPlan, generate_cases
+from compiler_optimizer.workers.workloads import matches_reference
 
 
 class Rejected(Exception):
@@ -161,6 +162,8 @@ def run_verification(
             "coverage contract requires native C++17 source proposals",
         )
     cases = generate_cases(original, plan)
+    generated_benchmarks = [case.id for case in cases if case.kind == "benchmark"]
+    measured_ids = generated_benchmarks or original.manifest.benchmark_test_ids
     if plan.coverage is not None:
         require(all(case.id != "coverage-fuzz" for case in cases), "reserved coverage test ID")
     inputs_data = json.dumps(
@@ -168,9 +171,9 @@ def run_verification(
     ).encode()
     meta = metadata(task_id)
     limits = original.manifest.limits
-    budget = 4 * (limits.compile_wall_seconds + 30) + (
-        4 * len(cases) + 2 * len(original.manifest.benchmark_test_ids)
-    ) * (limits.run_wall_seconds + 30)
+    budget = 4 * (limits.compile_wall_seconds + 30) + (4 * len(cases) + 2 * len(measured_ids)) * (
+        limits.run_wall_seconds + 30
+    )
     if plan.coverage is not None:
         budget += limits.compile_wall_seconds + plan.coverage.seconds + 45
     job = pb.VerificationJob(
@@ -183,6 +186,7 @@ def run_verification(
         attempt=attempt,
         deadline_unix_ms=meta.created_at_unix_ms + budget * 1000,
         additional_test_ids=[case.id for case in cases if case.kind != "supplied"],
+        generated_benchmark_test_ids=generated_benchmarks,
         verification_plan=repository.artifacts.put(plan_data),
         verification_inputs=repository.artifacts.put(inputs_data),
     )
@@ -237,6 +241,15 @@ def run_verification(
         logs["invocations"].append(entry)
         if invocation.failure is None:
             return
+        if (
+            case is not None
+            and case.reference is not None
+            and (
+                invocation.failure == "nonzero_exit"
+                and invocation.returncode == case.reference["exit_code"]
+            )
+        ):
+            return  # The full frozen observation is compared by the caller.
         if case is None and (baseline_role or invocation.failure != "nonzero_exit"):
             raise InfrastructureError("compiler/toolchain failure during " + phase)
         reason = REASONS[invocation.failure]
@@ -333,6 +346,16 @@ def run_verification(
         candidate_binary = compile_program(candidate, "candidate_compile", "normal")
         reference_outputs = {}
         for case in cases:
+            if case.reference is not None:
+                second = execute_program(
+                    candidate_binary, candidate, case, "candidate_differential", "normal"
+                )
+                if not matches_reference(plan, second, case.reference):
+                    mismatch(case, "candidate differs from frozen stdout, stderr or exit status")
+                report["checks"].append(
+                    {"phase": "differential", "test_id": case.id, "kind": case.kind, "passed": True}
+                )
+                continue
             first = execute_program(
                 original_binary, original, case, "baseline_reference", "normal", baseline_role=True
             )
@@ -368,7 +391,12 @@ def run_verification(
                     plan.sanitizer,
                     baseline_role=role == "baseline",
                 )
-                if not plan.matches(invocation.stdout, reference_outputs[case.id]):
+                matches = (
+                    matches_reference(plan, invocation, case.reference)
+                    if case.reference is not None
+                    else plan.matches(invocation.stdout, reference_outputs[case.id])
+                )
+                if not matches:
                     mismatch(
                         case,
                         role + " instrumented output differs from baseline",
@@ -404,14 +432,18 @@ def run_verification(
         success = pb.VerificationSuccess(passed_test_ids=[case.id for case in cases])
         # Step 6's single-sample measurements remain provisional until step 9.
         for case in cases:
-            if case.id not in original.manifest.benchmark_test_ids:
+            if case.id not in measured_ids:
                 continue
             invocation = execute_program(
                 candidate_binary, candidate, case, "candidate_measure", "normal"
             )
-            if not plan.matches(invocation.stdout, reference_outputs[case.id]) or (
-                case.expected is not None and not plan.matches(invocation.stdout, case.expected)
-            ):
+            matches = (
+                matches_reference(plan, invocation, case.reference)
+                if case.reference is not None
+                else plan.matches(invocation.stdout, reference_outputs[case.id])
+                and (case.expected is None or plan.matches(invocation.stdout, case.expected))
+            )
+            if not matches:
                 mismatch(case, "candidate output changed during measurement")
             if invocation.peak_memory_bytes <= 0:
                 raise InfrastructureError("missing candidate peak memory measurement")

@@ -14,6 +14,7 @@ ARRAY_COUNT = 200000
 PREFIX_COUNT = 128000
 SLOW_SUM_COUNT = 16384
 SLOW_COUNT = 16384
+CLEANUP_COUNT = 16384
 SORT_COUNT = 8192
 MATRIX_SIZE = 128
 CONVOLUTION_COUNT = 1024
@@ -96,6 +97,34 @@ def generate():
         save(name, cases)
 
     mixed = [((i * 7919) % 2000001) - 1000000 for i in range(ARRAY_COUNT)]
+    count = CLEANUP_COUNT
+    for name, reference, workloads in [
+        (
+            "sum-array-unused-variables",
+            sum,
+            [
+                ("large-wide", [1000000, -1000000, 750000, 999999, 0, 1, -1, 43] * (count // 8)),
+                ("large-mixed", mixed[:count]),
+                ("large-reverse", list(range(count, 0, -1))),
+            ],
+        ),
+        (
+            "count-negatives-reparsed",
+            lambda values: sum(value < 0 for value in values),
+            [
+                ("large-mixed", [-1000000, 0, 1000000, -9, 42, -999, -10, 0] * (count // 8)),
+                ("large-all-negative", [-1000000] * count),
+                ("large-nonnegative", [0, 1, 42, 1000000] * (count // 4)),
+            ],
+        ),
+    ]:
+        cases = []
+        for identifier, values in workloads:
+            rows = (values[start : start + 16] for start in range(0, len(values), 16))
+            stdin = f"{len(values)}\n" + "".join(map(line, rows))
+            cases.append((identifier, stdin, line([reference(values)])))
+        save(name, cases)
+
     cases = []
     for identifier, a, b in [
         ("large-mixed", mixed, list(reversed(mixed))),

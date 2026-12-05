@@ -75,6 +75,7 @@ class CohortCoordinator:
         recovery=None,
         concurrency=8,
         agent_client=None,
+        baseline_profile=None,
     ):
         self.repository, self.runner, self.broker = repository, runner, broker
         self.backends, self.review_backends = dict(backends or {}), dict(review_backends or {})
@@ -93,6 +94,7 @@ class CohortCoordinator:
             }
         self.last_task_id = None
         self.agent_client = agent_client
+        self.baseline_profile = baseline_profile
         self.recovery = recovery
         require(type(concurrency) is int and 1 <= concurrency <= 8, "concurrency must be 1–8")
         self.concurrency = concurrency
@@ -158,9 +160,19 @@ class CohortCoordinator:
             self.runner.compiler(original.manifest.language) == task["submission"].compiler,
             "cohort requires the original compiler image/settings",
         )
-        vref = repository.artifacts.put((verification_plan or VerificationPlan()).encode())
+        verification_plan = verification_plan or VerificationPlan()
+        vref = repository.artifacts.put(verification_plan.encode())
         base_plan = benchmark_plan or BenchmarkPlan()
         base_plan.encode()
+        analysis = repository.snippet_analysis(task_id)
+        behavior = analysis.get("inferred_behavior") if analysis else None
+        measured = [
+            f"{case['id']}: {case['shape']}"
+            for case in verification_plan.workloads
+            if case["kind"] == "benchmark"
+        ]
+        if behavior is not None and measured:
+            behavior = {**behavior, "measured_workloads": measured}
         members = []
         for name in names:
             role = generation_role(name)
@@ -172,6 +184,12 @@ class CohortCoordinator:
                 source=task["submission"].source,
                 compiler=task["submission"].compiler,
             )
+            if behavior is not None:
+                request.behavior_context_json = json.dumps(behavior, sort_keys=True)
+            if self.baseline_profile is not None:
+                request.baseline_profile_json = json.dumps(
+                    self.baseline_profile, sort_keys=True, allow_nan=False
+                )
             repository.save_request(request)
             plan = replace(
                 base_plan,

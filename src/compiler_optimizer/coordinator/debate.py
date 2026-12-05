@@ -14,12 +14,14 @@ from compiler_optimizer.shared.v1 import contracts_pb2 as pb
 from compiler_optimizer.storage.errors import StateError
 from compiler_optimizer.workers.package import package_from_files, unbundle
 from compiler_optimizer.workers.verification_plan import VerificationPlan
+from compiler_optimizer.workers.workloads import fixture, matches_reference
 
 
 class DebateCoordinator(CohortCoordinator):
-    def __init__(self, *args, debate_policy=None, **kwargs):
+    def __init__(self, *args, debate_policy=None, strategy_history=False, **kwargs):
         super().__init__(*args, **kwargs)
         self.debate_policy = debate_policy
+        self.strategy_history = strategy_history
         self._debate_policy_ref = (
             self.repository.artifacts.put(debate_policy.encode()) if debate_policy else None
         )
@@ -162,10 +164,8 @@ class DebateCoordinator(CohortCoordinator):
     def _loop_feedback(self, task_id, slot):
         """Return the previous outcome to the next generator without adapting to timing noise."""
         repo = self.repository
-        progress = next(
-            (p for p in repo.selection_progress(task_id) if p["proposal_id"] == slot["parent_id"]),
-            None,
-        )
+        outcomes = {p["proposal_id"]: p for p in repo.selection_progress(task_id)}
+        progress = outcomes.get(slot["parent_id"])
         if progress is None:
             return False
         with repo._transaction(write=False) as db:
@@ -173,9 +173,8 @@ class DebateCoordinator(CohortCoordinator):
             request = repo._load(
                 db, "requests", pb.OptimizationRequest, "proposal_id", slot["parent_id"]
             )
-        parent = next(
-            (p for p in repo.list_proposals(task_id) if p.proposal_id == slot["parent_id"]), None
-        )
+        proposals = {p.proposal_id: p for p in repo.list_proposals(task_id)}
+        parent = proposals.get(slot["parent_id"])
         patch = next(
             (
                 row
@@ -185,7 +184,8 @@ class DebateCoordinator(CohortCoordinator):
             None,
         )
         audit = repo.preview_debate_selection(task_id)
-        candidate = next(c for c in audit["candidates"] if c["proposal_id"] == slot["parent_id"])
+        candidates = {c["proposal_id"]: c for c in audit["candidates"]}
+        candidate = candidates[slot["parent_id"]]
         feedback = {
             "outcome": progress["status"],
             "reasons": candidate["reasons"],
@@ -195,8 +195,34 @@ class DebateCoordinator(CohortCoordinator):
                 "do not repeat the previous source."
             ),
         }
+        if self.strategy_history:
+            feedback["attempted_transformations"] = [
+                {
+                    "transformation": proposals[identifier].transformation,
+                    "rationale": proposals[identifier].rationale[:320],
+                    "outcome": ", ".join(candidates[identifier]["reasons"])[:320]
+                    or outcomes[identifier]["status"],
+                }
+                for prior in repo.debate_run(task_id)["slots"][: slot["round_number"] - 1]
+                if (identifier := prior["proposal_id"]) in proposals and identifier in outcomes
+            ]
         if previous.get("message"):
-            feedback["generation_error"] = previous["message"]
+            key = (
+                "generation_error"
+                if progress["status"] == "generation_failed"
+                else "assessment_error"
+            )
+            feedback[key] = previous["message"]
+        benchmark = (previous.get("benchmark") or {}).get("analysis", {})
+        if benchmark and not benchmark.get("qualified"):
+            feedback["benchmark_gates"] = {
+                "reasons": benchmark["reasons"],
+                "workloads": {
+                    key: value["reasons"]
+                    for key, value in benchmark["cases"].items()
+                    if value["reasons"]
+                },
+            }
         result = next(
             (
                 r
@@ -373,9 +399,11 @@ class DebateCoordinator(CohortCoordinator):
             repo.finish_debate_final(task_id, {"passed": True, "reason": "baseline_retained"})
             return
         run = repo.debate_run(task_id)
+        plan = self._final_plan(task_id, identifier)
         if (
             run["policy"].get("search_mode") == "until_improvement"
             and not run["policy"]["heldout_cases"]
+            and not any(case["kind"] == "holdout" for case in plan.workloads)
         ):
             repo.finish_debate_final(
                 task_id,
@@ -392,12 +420,23 @@ class DebateCoordinator(CohortCoordinator):
             return
         report = {"passed": False, "proposal_id": identifier, "cases": []}
         try:
-            report = self._heldout(task_id, identifier)
+            report = self._heldout(task_id, identifier, plan)
         except Exception as error:
             report["reason"] = type(error).__name__
         repo.finish_debate_final(task_id, report)
 
-    def _heldout(self, task_id, identifier):
+    def _final_plan(self, task_id, identifier):
+        repo = self.repository
+        member = next(
+            m
+            for m in repo.get_selection_session(task_id)["members"]
+            if m["proposal_id"] == identifier
+        )
+        return VerificationPlan.parse(
+            repo.artifacts.get(pb.ArtifactRef(**member["verification_plan"]))
+        )
+
+    def _heldout(self, task_id, identifier, plan):
         repo, runner = self.repository, self.runner
         run = repo.debate_run(task_id)
         submission = repo.get_task(task_id)["submission"]
@@ -405,14 +444,6 @@ class DebateCoordinator(CohortCoordinator):
         proposal = next(p for p in repo.list_proposals(task_id) if p.proposal_id == identifier)
         sources = unbundle(repo.artifacts.get(proposal.source.bundle))
         candidate = package_from_files({**original.files, **sources})
-        member = next(
-            m
-            for m in repo.get_selection_session(task_id)["members"]
-            if m["proposal_id"] == identifier
-        )
-        plan = VerificationPlan.parse(
-            repo.artifacts.get(pb.ArtifactRef(**member["verification_plan"]))
-        )
         report = {"passed": False, "proposal_id": identifier, "cases": []}
         window = (
             runner.work_window(memory_mib=self._reservation_mib)
@@ -428,11 +459,37 @@ class DebateCoordinator(CohortCoordinator):
                     raise TimeoutError("debate deadline expired during held-out evaluation")
 
             active()
-            before = runner.compile(original)
-            active()
             after = runner.compile(candidate)
-            if before.failure or after.failure:
+            if after.failure:
                 return {**report, "reason": "heldout_compilation_failed"}
+            frozen = [case for case in plan.workloads if case["kind"] == "holdout"]
+            if frozen:
+                active()
+                sanitized = runner.compile(candidate, build_profile=plan.sanitizer)
+                if sanitized.failure or not sanitized.binary:
+                    return {**report, "reason": "heldout_sanitizer_compilation_failed"}
+                for item in frozen:
+                    case, executable = fixture(
+                        candidate, item["id"], base64.b64decode(item["stdin"]), item["args"]
+                    )
+                    passed = True
+                    for binary, profile in (
+                        (after.binary, "normal"),
+                        (sanitized.binary, plan.sanitizer),
+                    ):
+                        active()
+                        invocation = runner.execute(binary, case, executable, build_profile=profile)
+                        if not matches_reference(plan, invocation, item["reference"]):
+                            passed = False
+                            break
+                    report["cases"].append({"id": item["id"], "passed": passed})
+                    if not passed:
+                        return {**report, "reason": "heldout_output_mismatch"}
+            if run["policy"]["heldout_cases"]:
+                active()
+                before = runner.compile(original)
+                if before.failure:
+                    return {**report, "reason": "heldout_compilation_failed"}
             for index, item in enumerate(run["policy"]["heldout_cases"]):
                 if int(time.time() * 1000) >= run["deadline_ms"]:
                     return {**report, "reason": "time_budget_exhausted"}

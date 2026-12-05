@@ -96,10 +96,11 @@ This validates the API locally, not interactive browser flows or AWS.
 Open `/` to choose an allowlisted C17 example: `sum-array`, `dot-product`,
 `array-stats`, `matrix-multiply`, `prefix-sum`, `histogram`, `insertion-sort`,
 `linear-search`, `convolution`, `sum-array-slow`, `prefix-sum-slow`,
-`distinct-count-slow`, or `inversion-count-slow`. The four `-slow` examples are
+`distinct-count-slow`, `inversion-count-slow`, `sum-array-unused-variables`, or
+`count-negatives-reparsed`. The four `-slow` examples are
 explicitly labeled as intentionally inefficient. They produce correct results
 using quadratic algorithms, with at least 1,024 elements in every benchmark
-fixture. All thirteen have correct expected-output fixtures. See
+fixture. All fifteen have correct expected-output fixtures. See
 [example input formats](../examples/README.md). The page renders source
 with text nodes, displays the native target from the server catalog, and labels
 missing backend provenance and performance qualification explicitly. Unavailable
@@ -273,6 +274,9 @@ AWS and W11's complete acceptance matrix remain unvalidated.
 
 ## Bounded package uploads (W08)
 
+Choose **Download example package (.zip)** under **Use your own code** for a
+ready-to-upload C17 archive with source, a manifest, and test fixtures.
+
 Choose a Package ZIP, then select Validate and save package. This saves the ZIP
 and upload identity to IndexedDB before asking the server to validate it. Validation
 does not run the optimizer. Inspect the escaped uploaded source preview and native
@@ -350,8 +354,9 @@ The browser separates setup from task results. A task link shows the run overvie
 and outcome, while New run returns to the example/upload workflow. Connection
 details, source comparisons and backend identifiers are expandable. Agent activity
 has an All agents / per-agent filter that survives polling updates. The UI calls
-recovery records **Execution attempts**, explaining that numbering restarts per
-proposal and includes successful first executions. Cancelled tasks explicitly say
+recovery records **Execution attempts**. Each heading identifies the proposal,
+attempt number, outcome, and elapsed time when recorded. Numbering restarts per
+execution job. Cancelled tasks explicitly say
 **Task cancelled**. Selection reasons use plain-language descriptions.
 
 The task panel offers **Cancel task** for active tasks. Its same-origin,
@@ -396,12 +401,23 @@ hash-verified, limited to 128 KiB per bundle, and rendered as text. Missing or
 unpreviewable generated source is explicitly unavailable; raw failed model replies
 are not presented as generated program source.
 
-For automatic candidate feedback loops, set `CANDIDATE_MAX_TRIES` on the
-coordinator (see [bounded search](debate.md#search-until-an-improvement-is-found)).
-Use `CANDIDATE_MAX_TRIES=6` to reserve two slots each for Performance, Memory and
-Architecture, in that repeating order. Restart the coordinator after changing its
-environment. Search can still stop early when an improvement is found or another
-budget is exhausted.
+**New Task** defaults to six tries, with slots for Performance, Memory and
+Architecture in that repeating order. Set `CANDIDATE_MAX_TRIES` on the coordinator
+to override the default, or set `DEBATE_POLICY_JSON` for an explicit policy.
+Restart the coordinator after changing its environment. Search stops when a
+candidate qualifies or another [search budget](debate.md#search-until-an-improvement-is-found)
+is exhausted. Model generators see the earlier proposed strategies and outcomes,
+along with the previous patch and any actionable model or compiler diagnostics.
+
+On native workers with RPC agents, New Task collects advisory timing and input
+sizes from up to two search benchmarks before generating proposals. For C17
+programs that use libc `scanf`, a separate instrumented run can estimate its
+share of process CPU time. The sample is included only when the run reproduces
+the original return status, stdout and stderr. Holdout inputs stay out of the
+prompt. The existing paired benchmarks determine whether a change qualifies.
+Model repair and token limits are configured on the agent services.
+[Model agent settings](model-agents.md#configuration)
+
 Completed results include a validated `candidate_loop` summary: `tries_used`,
 `max_tries`, and `stop_reason`. The browser shows the used search budget and why
 search stopped. Reserved candidates left unused after an early improvement are
@@ -427,8 +443,11 @@ agent-call limits, lack of actionable progress, and execution recovery failures
 have separate messages. Known terminal recovery receipts provide the specific
 cause, such as rejected execution evidence, a confirmed program crash, or an
 exhausted retry budget. Unrecognized recovery causes keep the generic message. Unknown reasons retain the generic assessment explanation;
-raw internal diagnostics are not displayed. Generated-source headings use the same
-explanation as the proposal card. Saved reports and selection decisions are unchanged.
+raw internal diagnostics are not displayed. Under **Checks and reviews**, a
+Critic rejection shows its summary and blocking findings, and an abstention
+shows its summary and findings with their recorded severities.
+Generated-source headings use the same explanation as the proposal card. Saved
+reports and selection decisions are unchanged.
 
 Historical candidate failures may omit the outer evidence version. The adapter
 accepts the known generation, assessment, and terminal-recovery failure formats
@@ -445,16 +464,17 @@ request identity and carried through the upload RPC into the coordinator's froze
 execution configuration. Retries cannot change it; choose New run to use another
 preset. Existing runs retain their recorded policy.
 
-- Strict: runtime variability at most 10%, runtime gain above 10%, regression
-  allowance 2%, minimum median runtime 0.5 ms, significance level 2.5%, and minimum
-  weighted gain 2%.
-- Balanced: variability 15%, runtime gain above 5%, regression allowance 5%,
-  minimum runtime 0.5 ms, significance level 5%, and minimum weighted gain 1%.
-- Relaxed: variability 30%, runtime gain above 3%, regression allowance 10%,
-  minimum runtime 0.5 ms, significance level 10%, and minimum weighted gain 0.5%.
+- Strict allows up to 10% memory regression and 5% runtime regression for
+  memory-focused proposals. It requires variability at most 10%, gain above 10%,
+  median runtime of at least 0.5 ms, significance level 2.5%, and minimum weighted gain 2%.
+- Balanced allows up to 20% memory regression and 10% runtime regression for
+  memory-focused proposals. It requires variability at most 15%, gain above 5%,
+  median runtime of at least 0.5 ms, significance level 5%, and minimum weighted gain 1%.
+- Relaxed allows up to 30% memory regression and 15% runtime regression for
+  memory-focused proposals. It requires variability at most 30%, gain above 3%,
+  median runtime of at least 0.5 ms, significance level 10%, and minimum weighted gain 0.5%.
 
-Regression allowances govern memory for runtime proposals and additionally runtime
-for memory-focused proposals. Significance levels are adjusted for workload and
+Significance levels are adjusted for workload and
 candidate comparisons. Relaxed accepts weaker statistical evidence; it does not
 ensure a candidate will be selected. Every selected workload must still pass.
 Correctness tests, sanitizers, required reviews, native execution, artifact integrity,
@@ -476,7 +496,8 @@ Custom uses `strictness_criteria` in HTTP requests, with all seven numeric field
 `weighted_gain_percent` (0–99). Percent fields use percentage units, not fractions.
 The three presets all use a 0.5 ms minimum; Custom can set its own bounded value.
 
-Custom text boxes accept plain decimals with up to six decimal places and at most
+The Custom form starts with Balanced's values. Its text boxes accept plain decimals
+with up to six decimal places and at most
 16 characters. The browser trims surrounding whitespace and converts values into
 numbers before saving the request. It rejects blanks, expressions, exponents,
 commas, units, markup, non-finite values, and values outside the displayed bounds.
@@ -491,9 +512,11 @@ service restarts. The CLI supports `--strictness custom --criteria-file criteria
 reuse both arguments for a saved request. Numeric explanations and inputs are in
 **Policy explanations and criteria**; the selector description stays qualitative.
 
-Agent activity is displayed newest start first, including activity within each
-proposal. Equal start times retain their order; records without start times appear
-last. Sorting does not alter stored receipts or the selected agent filter.
+Agent activity groups correctness, critic, and benchmark steps under the
+generation activity for the same proposal. Standalone steps remain visible.
+Generation entries and their nested steps are each ordered newest start first,
+with missing start times last. Filtering by an assessment agent keeps the
+corresponding generation entry visible for context.
 
 Proposal measurements include original/candidate runtime variability (MAD divided
 by median, displayed as a percentage), median RSS where recorded, and existing

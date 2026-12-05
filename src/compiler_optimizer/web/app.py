@@ -7,7 +7,7 @@ from pathlib import Path
 
 import grpc
 from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 from starlette.staticfiles import StaticFiles
@@ -16,6 +16,7 @@ from compiler_optimizer.shared.manifest import ContractError
 from compiler_optimizer.shared.strictness import unique_object, validate_policy_request
 from compiler_optimizer.shared.transfer import MAX_PACKAGE_BYTES
 from compiler_optimizer.web.adapter import Adapter, APIError, Settings, identifier
+from compiler_optimizer.workers.package import read_package
 
 MESSAGES = {
     "package_unavailable": (
@@ -135,6 +136,16 @@ def create_app(adapter=None):
     @app.get("/")
     def index():
         return FileResponse(Path(__file__).parent / "static/index.html")
+
+    @app.get("/example-package.zip")
+    def example_package():
+        example_id = "sum-array-unused-variables"
+        package = read_package(adapter.example_path(example_id))
+        return Response(
+            package.package_bundle,
+            media_type="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="{example_id}.zip"'},
+        )
 
     @app.get("/tasks/{task_id}")
     def task_page(task_id: str):

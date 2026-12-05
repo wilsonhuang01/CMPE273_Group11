@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 
 import grpc
 
+from compiler_optimizer.shared.debate import DebatePolicy
 from compiler_optimizer.shared.manifest import ContractError
 from compiler_optimizer.shared.v1 import contracts_pb2 as pb
 from compiler_optimizer.shared.v1 import contracts_pb2_grpc as rpc
@@ -61,12 +62,23 @@ class CoordinatorService(rpc.CoordinatorServiceServicer):
         )
 
     def SubmitSubmission(self, request, context):
+        return self.accept_submission(request, context)
+
+    def accept_submission(self, request, context, *, website_task=False):
+        config = self.workflow_configuration
+        if config is not None and website_task:
+            config = {**config, "website_task": True}
+            if "debate_policy" not in config:
+                config["debate_policy"] = json.loads(
+                    DebatePolicy(
+                        max_rounds=config["selection_policy"]["maximum_candidates"],
+                        search_mode="until_improvement",
+                    ).encode()
+                )
         return self._accept(
             request,
             context,
-            lambda message: self.repository.save_submission(
-                message, execution=self.workflow_configuration
-            ),
+            lambda message: self.repository.save_submission(message, execution=config),
         )
 
     def SubmitProposal(self, request, context):

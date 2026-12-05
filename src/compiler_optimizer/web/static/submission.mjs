@@ -5,7 +5,12 @@ export const UUID = /^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a
 export const TARGETS = new Set(['linux-aarch64', 'linux-x86_64']);
 export const STRICTNESS = new Set(['strict', 'balanced', 'relaxed', 'custom']);
 
-export const EXAMPLE_IDS = new Set(['sum-array', 'dot-product', 'array-stats', 'matrix-multiply', 'prefix-sum', 'histogram', 'insertion-sort', 'linear-search', 'convolution', 'sum-array-slow', 'prefix-sum-slow', 'distinct-count-slow', 'inversion-count-slow']);
+export const EXAMPLE_IDS = new Set([
+  'sum-array', 'dot-product', 'array-stats', 'matrix-multiply', 'prefix-sum',
+  'histogram', 'insertion-sort', 'linear-search', 'convolution', 'sum-array-slow',
+  'prefix-sum-slow', 'distinct-count-slow', 'inversion-count-slow',
+  'sum-array-unused-variables', 'count-negatives-reparsed',
+]);
 
 export function validBody(body) {
   if (!body || body.schema_version !== 1 || !UUID.test(body.request_id) || !TARGETS.has(body.target)) return false;

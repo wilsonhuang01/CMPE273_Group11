@@ -102,6 +102,18 @@ EXAMPLES = {
         "by testing every pair in O(n squared) time. Equal values do not count. "
         "Merge-sort-based counting would take O(n log n).",
     ),
+    "sum-array-unused-variables": (
+        "Array sum with unused variables (C17)",
+        "Read a count from 0 to 200,000 followed by that many integers in "
+        "[-1,000,000, 1,000,000]. Print their sum. The program also computes "
+        "the sum of magnitudes and counts zeros, and neither statistic affects the output.",
+    ),
+    "count-negatives-reparsed": (
+        "Negative count with redundant parsing (C17)",
+        "Read a count from 0 to 200,000 followed by that many integers in "
+        "[-1,000,000, 1,000,000]. Print the number of negative values. The program "
+        "converts each parsed integer to decimal text and back before checking its sign.",
+    ),
 }
 PACKAGE_TTL = 24 * 60 * 60
 PACKAGE_CAPACITY = 128 * 1024**2
@@ -327,6 +339,7 @@ class Adapter:
                         custom_criteria=body.get("strictness_criteria"),
                     )
                 header.meta.task_id = body["request_id"]
+                header.website_task = True
                 db.execute(
                     "INSERT INTO requests VALUES (?, ?, ?, ?, ?)",
                     (
@@ -637,7 +650,16 @@ class Adapter:
             "state": state,
             "stage": result.stage
             if result.stage
-            in {"queued", "baseline", "optimizing", "collecting_candidates", "completed", "failed"}
+            in {
+                "queued",
+                "baseline",
+                "analyzing",
+                "checking_workloads",
+                "optimizing",
+                "collecting_candidates",
+                "completed",
+                "failed",
+            }
             else None,
             "reason": (reason or "task_failed") if state in {"failed", "rejected"} else reason,
             **activity,

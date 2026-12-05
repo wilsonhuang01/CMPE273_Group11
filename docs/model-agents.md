@@ -103,8 +103,9 @@ On ECS (action T) the task role supplies credentials instead; no keys are needed
 | `MODEL_REGION` | `AWS_REGION` | Required for Bedrock |
 | `MODEL_TIMEOUT_SECONDS` | 60 | 1–115; also capped by the RPC deadline |
 | `MODEL_MAX_RETRIES` | 2 | 0–5 retries for throttling/transient faults only |
-| `MODEL_MAX_REPAIRS` | 1 | 0–3 follow-ups that explain a rejected reply to the model |
-| `MODEL_MAX_OUTPUT_TOKENS` | 4096 | 256–16384; truncated replies are rejected |
+| `MODEL_MAX_REPAIRS` | 1 | 0–3 additional attempts for rejected or truncated replies |
+| `MODEL_MAX_OUTPUT_TOKENS` | 4096 | Initial output limit, 256–16384 |
+| `MODEL_OUTPUT_TOKEN_CEILING` | Larger of 8192 and the initial limit | Upper bound on a truncation retry. Set it within the chosen model's supported output limit. |
 | `MODEL_TEMPERATURE` | 0 | 0–1 |
 | `MODEL_MAX_CALLS_PER_TASK` | 12 | 1–100 calls per task, per agent service |
 | `MODEL_MAX_TOKENS_PER_TASK` | 200000 | 1000–5,000,000 input+output tokens |
@@ -114,6 +115,11 @@ On ECS (action T) the task role supplies credentials instead; no keys are needed
 The coordinator's `AGENT_TIMEOUT_SECONDS` (≤120) bounds the whole RPC, including
 artifact upload. Each model call gets the smaller of `MODEL_TIMEOUT_SECONDS` and
 the time left on that deadline. Retries and repairs count against the task budget.
+The structured caller doubles the output limit up to the ceiling only when the
+provider reports `max_tokens`. The retry requests a complete response and uses
+one repair attempt. The call log records the truncation and the limit it hit.
+Set the ceiling to the initial limit to disable this retry. Model temperature
+stays at its configured value throughout the task.
 Exceeding it returns `RESOURCE_EXHAUSTED`.
 
 ## Records and provenance
@@ -144,3 +150,38 @@ them, use `MODEL_PROVIDER=replay` with `MODEL_REPLAY_DIRECTORY` pointing to the 
 directory and the same `MODEL_ID`. Generation prompts contain no task or proposal IDs, and
 review evidence drops task, proposal and job IDs, so identical source and evidence
 usually replay across tasks.
+
+## Analyze a C17 snippet
+
+New website and other automatic RPC runs analyze eligible C17 sources after
+linking the original and before running its baseline tests. The Performance
+service uses its configured model to infer behavior. The workflow records the
+report as a task artifact and passes it to each proposal generator as advisory
+context. A resumed task reuses the report. With a deterministic Performance
+service or an unavailable model, the task continues through the baseline and
+candidate gates without the behavior context. This step supports up to 32 KiB
+of total source. Existing website package and fixture requirements still apply.
+
+With the configured model and a locally built native compiler image, pass a
+source file or pipe source on standard input for a standalone report:
+
+```sh
+./project analyze-snippet examples/sum-array-slow/main.c
+cat snippet.c | ./project analyze-snippet -
+```
+
+The command loads `.env` like the other project commands. It uses the existing
+Docker compiler sandbox to check whether the source links on its own. If the
+compile exits unsuccessfully, a second compile adds a trusted stub `main` to
+probe whether the source can link as part of a program. Neither binary runs.
+
+The JSON report records compiler observations and an inferred behavior contract
+with the entry point, inputs, outputs, side effects, bounds, and missing context.
+`ready_for_test_design` identifies a linked standalone program with a plausible
+contract. `needs_harness` identifies a function whose returned values and
+caller-visible changes need a harness. `needs_context` records unresolved
+assumptions or a failed build. Behavioral claims are hypotheses for later testing.
+
+The model receives the source and bounded diagnostics. Calls and replies are
+journaled under `var/snippet-analysis` by default. Use `--state` for a different
+private directory or `--image` to select a locally built toolchain image.

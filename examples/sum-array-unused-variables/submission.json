@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "name": "sum-array-unused-variables",
+  "language": "c17",
+  "sources": [
+    "main.c"
+  ],
+  "tests": [
+    {
+      "id": "empty",
+      "stdin": "tests/empty.in",
+      "expected_stdout": "tests/empty.out",
+      "args": []
+    },
+    {
+      "id": "mixed",
+      "stdin": "tests/mixed.in",
+      "expected_stdout": "tests/mixed.out",
+      "args": []
+    },
+    {
+      "id": "large-wide",
+      "stdin": "tests/large-wide.in",
+      "expected_stdout": "tests/large-wide.out",
+      "args": []
+    },
+    {
+      "id": "large-mixed",
+      "stdin": "tests/large-mixed.in",
+      "expected_stdout": "tests/large-mixed.out",
+      "args": []
+    },
+    {
+      "id": "large-reverse",
+      "stdin": "tests/large-reverse.in",
+      "expected_stdout": "tests/large-reverse.out",
+      "args": []
+    }
+  ],
+  "benchmark_test_ids": [
+    "large-wide",
+    "large-mixed",
+    "large-reverse"
+  ],
+  "limits": {
+    "compile_wall_seconds": 30,
+    "compile_memory_mib": 1024,
+    "run_wall_seconds": 2,
+    "run_memory_mib": 256,
+    "output_kib": 64
+  }
+}

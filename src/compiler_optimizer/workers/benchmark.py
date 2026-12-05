@@ -1,6 +1,7 @@
 """Benchmark exact verified binaries with paired, CPU-pinned measurements."""
 
 import argparse
+import base64
 import hashlib
 import json
 from contextlib import nullcontext
@@ -11,6 +12,7 @@ from compiler_optimizer.shared.benchmarking import (
     MAX_INVOCATIONS,
     BenchmarkPlan,
     analyze,
+    benchmark_test_ids,
     pair_order,
 )
 from compiler_optimizer.shared.manifest import ContractError, require
@@ -21,6 +23,7 @@ from compiler_optimizer.storage.errors import StorageError
 from compiler_optimizer.workers.docker_runner import DockerRunner, InfrastructureError
 from compiler_optimizer.workers.verification_plan import VerificationPlan
 from compiler_optimizer.workers.verify import _snapshot
+from compiler_optimizer.workers.workloads import fixture, matches_reference
 
 
 class MeasurementFailure(Exception):
@@ -57,12 +60,14 @@ def _run_benchmark(repository, task_id, job_id, runner, plan=None, *, attempt=1)
         runner.compiler(original.manifest.language) == job.compiler,
         "benchmark must use the verified compiler image/settings",
     )
-    test_ids = list(job.manifest.benchmark_test_ids)
+    test_ids = benchmark_test_ids(job)
     require(
         2 * (plan.warmups + plan.repetitions) * len(test_ids) <= MAX_INVOCATIONS,
         "benchmark exceeds invocation budget",
     )
     comparator = VerificationPlan.parse(repository.artifacts.get(job.verification_plan))
+    generated = {case["id"]: case for case in comparator.workloads if case["kind"] == "benchmark"}
+    require(set(generated) == set(job.generated_benchmark_test_ids), "benchmark workload mismatch")
     binaries, digests = {}, {}
     artifacts = repository.list_artifacts(task_id)
     for role in ("baseline", "candidate"):
@@ -94,8 +99,17 @@ def _run_benchmark(repository, task_id, job_id, runner, plan=None, *, attempt=1)
         before = runner.benchmark_environment(plan.cpu_id)
         raw["environment_before"] = before
         for test_id in test_ids:
-            case = next(case for case in job.manifest.tests if case.id == test_id)
+            workload = generated.get(test_id)
+            if workload is None:
+                case = next(case for case in job.manifest.tests if case.id == test_id)
+                executable = original
+            else:
+                case, executable = fixture(
+                    original, test_id, base64.b64decode(workload["stdin"]), workload["args"]
+                )
             rows = raw["cases"][test_id] = {"warmups": [], "pairs": []}
+            if workload is not None:
+                rows["shape"] = workload["shape"]
             for phase, count in (("warmups", plan.warmups), ("pairs", plan.repetitions)):
                 for index in range(count):
                     offset = 0 if phase == "warmups" else plan.warmups
@@ -106,7 +120,7 @@ def _run_benchmark(repository, task_id, job_id, runner, plan=None, *, attempt=1)
                         invocation = runner.execute(
                             binaries[role],
                             case,
-                            original,
+                            executable,
                             cpu_id=before["cpu_id"],
                             **({"cpu_ids": before["cpu_ids"]} if "cpu_ids" in before else {}),
                         )
@@ -114,8 +128,12 @@ def _run_benchmark(repository, task_id, job_id, runner, plan=None, *, attempt=1)
                         removed = sandbox.get("watchdog", {}).get("state") == "removed"
                         if not removed or sandbox.get("cpu_id") != before["cpu_id"]:
                             raise InfrastructureError("measurement sandbox/cleanup unconfirmed")
-                        valid = comparator.matches(
-                            invocation.stdout, original.files[case.expected_stdout]
+                        valid = (
+                            matches_reference(comparator, invocation, workload["reference"])
+                            if workload is not None
+                            else comparator.matches(
+                                invocation.stdout, original.files[case.expected_stdout]
+                            )
                         )
                         sample = {
                             "wall_seconds": invocation.wall_seconds,

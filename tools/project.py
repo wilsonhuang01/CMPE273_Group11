@@ -153,6 +153,12 @@ def package(destination, evidence, *, agent_states=(), images=()):
 
 
 def main():
+    if sys.argv[1:2] == ["analyze-snippet"]:
+        os.execvpe(
+            sys.executable,
+            [sys.executable, "-m", "compiler_optimizer.agents.snippet", *sys.argv[2:]],
+            environment(),
+        )
     tools = {
         "infra": "tools/infra.py",
         "release": "tools/release.py",
@@ -168,7 +174,9 @@ def main():
         except ImportError:
             command([sys.executable, "-m", "pip", "install", "-e", ".[aws]"], env)
         os.execvpe(sys.executable, [sys.executable, str(ROOT / tool), *sys.argv[2:]], env)
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        description=__doc__, epilog="Use ./project analyze-snippet --help for C17 snippet intake."
+    )
     parser.add_argument(
         "command",
         choices=(

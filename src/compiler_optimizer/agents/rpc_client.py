@@ -23,6 +23,7 @@ from compiler_optimizer.shared.contracts import validate_message, validate_propo
 from compiler_optimizer.shared.manifest import ContractError, require
 from compiler_optimizer.shared.patches import apply_patch
 from compiler_optimizer.shared.reviews import review_context, review_operation, validate_review
+from compiler_optimizer.shared.snippet import validate_behavior
 from compiler_optimizer.shared.transfer import (
     TRANSFER_CHUNK_BYTES,
     content_reference,
@@ -83,11 +84,12 @@ class AgentClient:
     def _invoke(self, role, method, request, refs=(), output_refs=None, validate=None):
         repository, settings = self.repository, self.settings
         name = role_spec(role).name
-        operation = (
-            request.proposal_id
-            if isinstance(request, pb.OptimizationRequest)
-            else review_operation(request.proposal, request.verification)
-        )
+        if method == "AnalyzeSnippet":
+            operation = "analyze-snippet"
+        elif isinstance(request, pb.OptimizationRequest):
+            operation = request.proposal_id
+        else:
+            operation = review_operation(request.proposal, request.verification)
         digest = sha(wire(request))
         end = time.monotonic() + settings.agent_timeout_seconds
         debate = repository.debate_run(request.meta.task_id)
@@ -196,12 +198,21 @@ class AgentClient:
                 )
                 return response
         except grpc.RpcError as error:
-            receipt["error"] = error.code().name
-            if error.code() == grpc.StatusCode.FAILED_PRECONDITION and (
-                error.details() or ""
-            ).startswith("rule backend abstained:"):
-                raise TransformationAbstained(error.details()[:300]) from None
-            raise AgentUnavailable("agent RPC failed: " + error.code().name) from None
+            code = error.code()
+            receipt["error"] = code.name
+            message = "agent RPC failed: " + code.name
+            if code == grpc.StatusCode.FAILED_PRECONDITION:
+                detail = " ".join(
+                    "".join(
+                        c if c.isprintable() else " " for c in (error.details() or "")[:300]
+                    ).split()
+                )
+                if detail:
+                    receipt["error_details"] = detail
+                    if detail.startswith("rule backend abstained:"):
+                        raise TransformationAbstained(detail) from None
+                    message += ": " + detail
+            raise AgentUnavailable(message) from None
         except (ValueError, OSError) as error:
             receipt["error"] = type(error).__name__
             raise
@@ -211,6 +222,49 @@ class AgentClient:
             execution = repository.get_execution(request.meta.task_id)
             if not execution or execution["error_code"] != "user_stopped":
                 repository.record_agent_rpc(request.meta.task_id, role, operation, digest, receipt)
+
+    def analyze_snippet(self, submission):
+        def checked(response):
+            record = parse_record(response.record_json)
+            require(isinstance(record, dict), "invalid snippet analysis")
+            base_fields = {"schema_version", "source_sha256", "status"}
+            require(
+                record.get("schema_version") == 1
+                and record.get("source_sha256") == submission.source.bundle.sha256,
+                "snippet analysis baseline mismatch",
+            )
+            if record.get("status") == "completed":
+                require(
+                    set(record)
+                    in (
+                        base_fields | {"inferred_behavior"},
+                        base_fields | {"inferred_behavior", "workload_design"},
+                    ),
+                    "invalid analysis fields",
+                )
+                require(
+                    response.provenance.backend.startswith("model-v1:"),
+                    "snippet analysis requires model provenance",
+                )
+                validate_behavior(record["inferred_behavior"])
+                if "workload_design" in record:
+                    from compiler_optimizer.shared.snippet import validate_design
+
+                    validate_design(record["workload_design"])
+            else:
+                require(
+                    set(record) == base_fields and record.get("status") == "model_disabled",
+                    "invalid snippet analysis status",
+                )
+
+        response = self._invoke(
+            pb.PERFORMANCE,
+            "AnalyzeSnippet",
+            submission,
+            [submission.source.bundle],
+            validate=checked,
+        )
+        return parse_record(response.record_json)
 
     def generator(self, role, patch_ref=None):
         client = self

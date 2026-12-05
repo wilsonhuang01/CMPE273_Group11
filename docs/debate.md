@@ -44,7 +44,9 @@ policy JSON (or add `debate_policy` to its operator-owned workflow configuration
 The accepted submission freezes that policy. It is never selected by client or
 model output. In `.env`, enclose the entire JSON value in single quotes so the
 project CLI preserves JSON quotes. Compose forwards this setting to the
-coordinator only. An unset value retains the original one-round cohort behavior.
+coordinator only. Website New Task uses bounded search by default, as described
+in the [website workflow](website-web-service.md). Other intake paths use their
+existing workflow defaults when no debate policy is supplied.
 
 For live models, enable action G's [model agent configuration](model-agents.md)
 and use RPC. The model receives criticism inside untrusted-evidence framing.
