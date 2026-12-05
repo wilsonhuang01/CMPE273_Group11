@@ -54,6 +54,21 @@ class CoordinatorServiceStub(object):
                 request_serializer=compiler__optimizer_dot_shared_dot_v1_dot_contracts__pb2.OptimizationQuery.SerializeToString,
                 response_deserializer=compiler__optimizer_dot_shared_dot_v1_dot_contracts__pb2.OptimizationResult.FromString,
                 _registered_method=True)
+        self.ListRecentTasks = channel.unary_unary(
+                '/compiler_optimizer.v1.CoordinatorService/ListRecentTasks',
+                request_serializer=compiler__optimizer_dot_shared_dot_v1_dot_contracts__pb2.RecentTasksQuery.SerializeToString,
+                response_deserializer=compiler__optimizer_dot_shared_dot_v1_dot_contracts__pb2.RecentTasks.FromString,
+                _registered_method=True)
+        self.GetBedrockModel = channel.unary_unary(
+                '/compiler_optimizer.v1.CoordinatorService/GetBedrockModel',
+                request_serializer=compiler__optimizer_dot_shared_dot_v1_dot_contracts__pb2.BedrockModelQuery.SerializeToString,
+                response_deserializer=compiler__optimizer_dot_shared_dot_v1_dot_contracts__pb2.BedrockModelSetting.FromString,
+                _registered_method=True)
+        self.SetBedrockModel = channel.unary_unary(
+                '/compiler_optimizer.v1.CoordinatorService/SetBedrockModel',
+                request_serializer=compiler__optimizer_dot_shared_dot_v1_dot_contracts__pb2.BedrockModelSetting.SerializeToString,
+                response_deserializer=compiler__optimizer_dot_shared_dot_v1_dot_contracts__pb2.BedrockModelSetting.FromString,
+                _registered_method=True)
 
 
 class CoordinatorServiceServicer(object):
@@ -83,6 +98,24 @@ class CoordinatorServiceServicer(object):
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def ListRecentTasks(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetBedrockModel(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def SetBedrockModel(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_CoordinatorServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -105,6 +138,21 @@ def add_CoordinatorServiceServicer_to_server(servicer, server):
                     servicer.StopOptimization,
                     request_deserializer=compiler__optimizer_dot_shared_dot_v1_dot_contracts__pb2.OptimizationQuery.FromString,
                     response_serializer=compiler__optimizer_dot_shared_dot_v1_dot_contracts__pb2.OptimizationResult.SerializeToString,
+            ),
+            'ListRecentTasks': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListRecentTasks,
+                    request_deserializer=compiler__optimizer_dot_shared_dot_v1_dot_contracts__pb2.RecentTasksQuery.FromString,
+                    response_serializer=compiler__optimizer_dot_shared_dot_v1_dot_contracts__pb2.RecentTasks.SerializeToString,
+            ),
+            'GetBedrockModel': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetBedrockModel,
+                    request_deserializer=compiler__optimizer_dot_shared_dot_v1_dot_contracts__pb2.BedrockModelQuery.FromString,
+                    response_serializer=compiler__optimizer_dot_shared_dot_v1_dot_contracts__pb2.BedrockModelSetting.SerializeToString,
+            ),
+            'SetBedrockModel': grpc.unary_unary_rpc_method_handler(
+                    servicer.SetBedrockModel,
+                    request_deserializer=compiler__optimizer_dot_shared_dot_v1_dot_contracts__pb2.BedrockModelSetting.FromString,
+                    response_serializer=compiler__optimizer_dot_shared_dot_v1_dot_contracts__pb2.BedrockModelSetting.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -225,6 +273,87 @@ class CoordinatorService(object):
             metadata,
             _registered_method=True)
 
+    @staticmethod
+    def ListRecentTasks(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/compiler_optimizer.v1.CoordinatorService/ListRecentTasks',
+            compiler__optimizer_dot_shared_dot_v1_dot_contracts__pb2.RecentTasksQuery.SerializeToString,
+            compiler__optimizer_dot_shared_dot_v1_dot_contracts__pb2.RecentTasks.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetBedrockModel(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/compiler_optimizer.v1.CoordinatorService/GetBedrockModel',
+            compiler__optimizer_dot_shared_dot_v1_dot_contracts__pb2.BedrockModelQuery.SerializeToString,
+            compiler__optimizer_dot_shared_dot_v1_dot_contracts__pb2.BedrockModelSetting.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def SetBedrockModel(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/compiler_optimizer.v1.CoordinatorService/SetBedrockModel',
+            compiler__optimizer_dot_shared_dot_v1_dot_contracts__pb2.BedrockModelSetting.SerializeToString,
+            compiler__optimizer_dot_shared_dot_v1_dot_contracts__pb2.BedrockModelSetting.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
 
 class AgentServiceStub(object):
     """Missing associated documentation comment in .proto file."""
@@ -269,6 +398,11 @@ class AgentServiceStub(object):
                 '/compiler_optimizer.v1.AgentService/Ping',
                 request_serializer=compiler__optimizer_dot_shared_dot_v1_dot_contracts__pb2.AgentPing.SerializeToString,
                 response_deserializer=compiler__optimizer_dot_shared_dot_v1_dot_contracts__pb2.AgentIdentity.FromString,
+                _registered_method=True)
+        self.ListModelCalls = channel.unary_unary(
+                '/compiler_optimizer.v1.AgentService/ListModelCalls',
+                request_serializer=compiler__optimizer_dot_shared_dot_v1_dot_contracts__pb2.ModelCallsQuery.SerializeToString,
+                response_deserializer=compiler__optimizer_dot_shared_dot_v1_dot_contracts__pb2.ModelCalls.FromString,
                 _registered_method=True)
 
 
@@ -317,6 +451,12 @@ class AgentServiceServicer(object):
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def ListModelCalls(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_AgentServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -354,6 +494,11 @@ def add_AgentServiceServicer_to_server(servicer, server):
                     servicer.Ping,
                     request_deserializer=compiler__optimizer_dot_shared_dot_v1_dot_contracts__pb2.AgentPing.FromString,
                     response_serializer=compiler__optimizer_dot_shared_dot_v1_dot_contracts__pb2.AgentIdentity.SerializeToString,
+            ),
+            'ListModelCalls': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListModelCalls,
+                    request_deserializer=compiler__optimizer_dot_shared_dot_v1_dot_contracts__pb2.ModelCallsQuery.FromString,
+                    response_serializer=compiler__optimizer_dot_shared_dot_v1_dot_contracts__pb2.ModelCalls.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -545,6 +690,33 @@ class AgentService(object):
             '/compiler_optimizer.v1.AgentService/Ping',
             compiler__optimizer_dot_shared_dot_v1_dot_contracts__pb2.AgentPing.SerializeToString,
             compiler__optimizer_dot_shared_dot_v1_dot_contracts__pb2.AgentIdentity.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ListModelCalls(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/compiler_optimizer.v1.AgentService/ListModelCalls',
+            compiler__optimizer_dot_shared_dot_v1_dot_contracts__pb2.ModelCallsQuery.SerializeToString,
+            compiler__optimizer_dot_shared_dot_v1_dot_contracts__pb2.ModelCalls.FromString,
             options,
             channel_credentials,
             insecure,

@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 
 import grpc
 
+from compiler_optimizer.shared.bedrock_models import validate_bedrock_model
 from compiler_optimizer.shared.debate import DebatePolicy
 from compiler_optimizer.shared.manifest import ContractError
 from compiler_optimizer.shared.v1 import contracts_pb2 as pb
@@ -65,6 +66,10 @@ class CoordinatorService(rpc.CoordinatorServiceServicer):
         return self.accept_submission(request, context)
 
     def accept_submission(self, request, context, *, website_task=False):
+        if request.bedrock_model_id:
+            context.abort(
+                grpc.StatusCode.INVALID_ARGUMENT, "Bedrock model is set by the coordinator"
+            )
         config = self.workflow_configuration
         if config is not None and website_task:
             config = {**config, "website_task": True}
@@ -83,6 +88,31 @@ class CoordinatorService(rpc.CoordinatorServiceServicer):
 
     def SubmitProposal(self, request, context):
         return self._accept(request, context, self.repository.save_proposal)
+
+    def ListRecentTasks(self, request, context):
+        try:
+            rows = self.repository.recent_task_runs()
+        except (sqlite3.Error, OSError):
+            context.abort(grpc.StatusCode.UNAVAILABLE, "durable storage is unavailable")
+        return pb.RecentTasks(tasks=[pb.TaskRunSummary(**row) for row in rows])
+
+    def GetBedrockModel(self, request, context):
+        selectable = (self.workflow_configuration or {}).get("agent_backend") == "rpc"
+        return pb.BedrockModelSetting(
+            model_id=self.repository.bedrock_model(), selectable=selectable
+        )
+
+    def SetBedrockModel(self, request, context):
+        if (self.workflow_configuration or {}).get("agent_backend") != "rpc":
+            context.abort(
+                grpc.StatusCode.FAILED_PRECONDITION, "Bedrock selection requires RPC agents"
+            )
+        try:
+            validate_bedrock_model(request.model_id)
+        except ContractError:
+            context.abort(grpc.StatusCode.INVALID_ARGUMENT, "unsupported Bedrock model")
+        self.repository.set_bedrock_model(request.model_id)
+        return pb.BedrockModelSetting(model_id=request.model_id, selectable=True)
 
     def StopOptimization(self, request, context):
         # Reuse the status boundary's UUID and not-found validation before mutation.

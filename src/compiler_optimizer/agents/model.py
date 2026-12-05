@@ -20,6 +20,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
+from compiler_optimizer.shared.bedrock_compatibility import PREVIOUS_DEFAULT_SAMPLING_MODELS
+from compiler_optimizer.shared.bedrock_models import DEFAULT_SAMPLING_MODELS
 from compiler_optimizer.shared.manifest import ContractError, require
 
 PROVIDERS = ("none", "bedrock", "replay")
@@ -248,12 +250,15 @@ class BedrockProvider:
             raise ModelUnavailable("AWS credentials unavailable")
 
     def complete(self, model_id, system, messages, *, max_tokens, temperature, timeout):
+        inference = {"maxTokens": max_tokens}
+        if not model_id.endswith(DEFAULT_SAMPLING_MODELS + PREVIOUS_DEFAULT_SAMPLING_MODELS):
+            inference["temperature"] = temperature
         try:
             response = self._client(timeout).converse(
                 modelId=model_id,
                 system=[{"text": system}],
                 messages=[{"role": m["role"], "content": [{"text": m["text"]}]} for m in messages],
-                inferenceConfig={"maxTokens": max_tokens, "temperature": temperature},
+                inferenceConfig=inference,
             )
         except ModelUnavailable:
             raise

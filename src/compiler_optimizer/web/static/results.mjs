@@ -10,6 +10,9 @@ export function newestActivity(records) {
 }
 export const humanize = value => typeof value === 'string' ? value.replaceAll('_', ' ') : unavailable;
 const capitalize = value => humanize(value).replace(/^./, letter => letter.toUpperCase());
+const validDuration = value => Number.isFinite(value) && value >= 0;
+const durationText = value => validDuration(value) ?
+  `${(value / 1000).toLocaleString(undefined, {maximumFractionDigits: 3})} s` : unavailable;
 const attemptOutcomes = {
   completed: 'completed',
   running: 'is running on a worker',
@@ -246,12 +249,17 @@ export function renderResults(root, task) {
     generator.assessments.push(record.agent);
     return false;
   });
-  function activityItem(agent, list) {
+  function activityItem(agent, list, assessments = []) {
     const item = node('li', `${capitalize(agent.role)}: ${capitalize(agent.status)}${agent.error ? ` · ${humanize(agent.error)}` : ''}`, list);
     for (const [key, name] of [['started_at_ms', 'Started'], ['finished_at_ms', 'Finished']]) {
       node('p', `${name}: ${Number.isFinite(agent[key]) ? new Date(agent[key]).toLocaleString() : unavailable}`, item);
     }
-    node('p', `Time taken: ${Number.isFinite(agent.duration_ms) && agent.duration_ms >= 0 ? `${(agent.duration_ms / 1000).toLocaleString(undefined, {maximumFractionDigits: 3})} s` : unavailable}`, item);
+    node('p', `Time taken: ${durationText(agent.duration_ms)}`, item);
+    if (generatorRoles.includes(agent.role)) {
+      const durations = [agent, ...assessments].map(step => step.duration_ms);
+      const total = durations.every(validDuration) ? durations.reduce((sum, duration) => sum + duration, 0) : null;
+      node('p', `Total time taken: ${durationText(total)}`, item);
+    }
     const meta = node('details', undefined, item);
     node('summary', 'Operation details', meta);
     node('p', `Backend identity: ${agent.backend_identity || 'Not recorded'}`, meta).className = 'identity';
@@ -269,7 +277,7 @@ export function renderResults(root, task) {
       const matches = filter.value === 'all' || filter.value === agent.role;
       const visible = matches ? assessments : assessments.filter(child => child.role === filter.value);
       if (!matches && !visible.length) continue;
-      const item = activityItem(agent, list);
+      const item = activityItem(agent, list, assessments);
       if (visible.length) {
         const children = node('ul', undefined, item);
         children.className = 'agent-assessments';
@@ -448,8 +456,7 @@ export function renderResults(root, task) {
           for (const [key, name] of [['started_at_ms', 'Started'], ['finished_at_ms', 'Finished']]) {
             node('p', `${name}: ${Number.isFinite(agent[key]) ? new Date(agent[key]).toLocaleString() : unavailable}`, item);
           }
-          node('p', `Time taken: ${Number.isFinite(agent.duration_ms) && agent.duration_ms >= 0 ?
-            `${(agent.duration_ms / 1000).toLocaleString(undefined, {maximumFractionDigits: 3})} s` : unavailable}`, item);
+          node('p', `Time taken: ${durationText(agent.duration_ms)}`, item);
         }
       }
 

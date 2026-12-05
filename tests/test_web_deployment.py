@@ -107,9 +107,23 @@ def test_web_reaches_the_coordinator_with_tls_and_injected_secrets_only():
     assert 'WEB_OPTIMIZER_TLS       = "true"' in text
     assert "WEB_OPTIMIZER_ENDPOINT  = local.coordinator_rpc" in text
     secrets = re.findall(r'\{ name = "([A-Z_]+)", valueFrom', text)
-    assert secrets == ["OPTIMIZER_API_TOKEN", "WEB_OPTIMIZER_CA_PEM", "WEB_CAPABILITY_JSON"]
+    assert secrets == [
+        "OPTIMIZER_API_TOKEN",
+        "WEB_OPTIMIZER_CA_PEM",
+        "WEB_CAPABILITY_JSON",
+        # The admin dashboard: HTTP Basic password and read-only agent RPCs.
+        "WEB_ADMIN_PASSWORD",
+        "AGENT_API_TOKEN",
+        "AGENT_CA_PEM",
+    ]
+    assert (
+        '"WEB_ADMIN_PASSWORD", valueFrom = aws_secretsmanager_secret.service["web-admin-p' in text
+    )
+    assert "AGENT_ENDPOINTS = local.agent_endpoints" in text
     main = terraform("main.tf")
-    assert 'web         = ["optimizer-api-token"]' in main
+    assert 'web         = ["optimizer-api-token", "agent-api-token", "web-admin-password"]' in main
+    assert 'web-admin-password     = "' in main
+    assert 'for source in ["coordinator", "web"]' in terraform("security.tf")
     assert '"coordinator-grpc-from-${source}"' in terraform("security.tf")
     assert '["scheduler", "worker", "web"]' in terraform("security.tf")
 
@@ -490,3 +504,21 @@ def test_rate_limit_leaves_room_for_several_open_pages_per_ip():
     limit = int(re.search(r"default\s*=\s*(\d+)", variables[start:]).group(1))
     polls_per_page = 5 * 60 // 2  # polling.mjs reads every 2 s while a task is open
     assert limit >= 10 * polls_per_page
+
+
+def test_every_selectable_bedrock_model_is_invokable_by_the_agents():
+    from fnmatch import fnmatch
+
+    from compiler_optimizer.shared.bedrock_models import BEDROCK_MODELS
+
+    variables = terraform("variables.tf")
+    start = variables.index('variable "bedrock_model_patterns"')
+    end = variables.index("}", variables.index("default", start))
+    patterns = re.findall(r'"(arn:aws:bedrock:[^"]+)"', variables[start:end])
+    for model_id in BEDROCK_MODELS:
+        if re.match(r"(us|eu|apac|global)\.", model_id):
+            profile = f"arn:aws:bedrock:us-east-1:761018878812:inference-profile/{model_id}"
+            assert any(fnmatch(profile, p) for p in patterns), model_id
+            model_id = model_id.split(".", 1)[1]
+        model = f"arn:aws:bedrock:us-east-1::foundation-model/{model_id}"
+        assert any(fnmatch(model, p) for p in patterns), model_id

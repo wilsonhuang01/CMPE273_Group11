@@ -101,6 +101,9 @@ def test_client_uploads_and_downloads_complete_evidence_without_shared_state(tmp
         receipt = client.submit(header, package.package_bundle)
         assert receipt.meta.task_id == header.meta.task_id
         assert client.status(header.meta.task_id).stage == "queued"
+        (run,) = client.recent_tasks()
+        assert (run.task_id, run.status, run.stage) == (header.meta.task_id, "accepted", "queued")
+        assert run.updated_at_ms == run.accepted_at_ms > 0
         assert (
             client.submit(header, package.package_bundle).accepted_message_id
             == receipt.accepted_message_id
@@ -108,6 +111,8 @@ def test_client_uploads_and_downloads_complete_evidence_without_shared_state(tmp
         assert resolver.call_count == 1  # A retry reuses the accepted compiler and frozen workflow.
         assert len(repo.list_tasks()) == 1
         dispatcher(repo, runner).run_once()
+        (run,) = client.recent_tasks()
+        assert run.status == "completed" and run.execution_attempts == 1
         output = client.download(header.meta.task_id, client_root / "download")
         result = json.loads((output / "result.json").read_text())
         assert result["status"] == "completed"

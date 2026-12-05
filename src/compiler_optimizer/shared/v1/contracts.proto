@@ -70,6 +70,8 @@ message Submission {
   string strictness_policy = 6;
   // Bounded, validated custom criteria in percentages and milliseconds.
   string custom_policy_json = 7;
+  // Set by the coordinator only on the agent-facing AnalyzeSnippet request.
+  string bedrock_model_id = 8;
 }
 
 enum AgentRole {
@@ -96,6 +98,7 @@ message OptimizationRequest {
   optional string behavior_context_json = 9;
   // Advisory measurements from the original program on search workloads.
   optional string baseline_profile_json = 10;
+  string bedrock_model_id = 11;
 }
 
 message AgentProvenance {
@@ -257,11 +260,34 @@ message OptimizationResult {
   string acceptance_policy_json = 7;
 }
 
+message RecentTasksQuery {}
+message TaskRunSummary {
+  string task_id = 1;
+  string status = 2;
+  string stage = 3;
+  uint64 accepted_at_ms = 4;
+  uint64 updated_at_ms = 5;
+  uint32 execution_attempts = 6;
+  string error_code = 7;
+}
+message RecentTasks {
+  repeated TaskRunSummary tasks = 1;
+}
+message BedrockModelQuery {}
+message BedrockModelSetting {
+  // Empty uses the agents' deployment configuration.
+  string model_id = 1;
+  bool selectable = 2;
+}
+
 service CoordinatorService {
   rpc SubmitSubmission(Submission) returns (Receipt);
   rpc SubmitProposal(Proposal) returns (Receipt);
   rpc GetOptimizationResult(OptimizationQuery) returns (OptimizationResult);
   rpc StopOptimization(OptimizationQuery) returns (OptimizationResult);
+  rpc ListRecentTasks(RecentTasksQuery) returns (RecentTasks);
+  rpc GetBedrockModel(BedrockModelQuery) returns (BedrockModelSetting);
+  rpc SetBedrockModel(BedrockModelSetting) returns (BedrockModelSetting);
 }
 
 // Inputs and outputs use the agent's own task-scoped content store. No shared database.
@@ -279,6 +305,7 @@ message AgentAssessmentRequest {
   VerificationJob job = 5;
   VerificationResult verification = 6;
   optional ArtifactRef benchmark_plan = 7;
+  string bedrock_model_id = 8;
 }
 message AgentAssessment {
   string record_json = 1;
@@ -291,6 +318,24 @@ message AgentIdentity {
   string backend = 3;
   string release = 4;
 }
+message ModelCallsQuery {
+  string task_id = 1;
+}
+message ModelCallSummary {
+  string task_id = 1;
+  string backend = 2;
+  string purpose = 3;
+  string status = 4;
+  uint64 created_at_ms = 5;
+  optional uint64 latency_ms = 6;
+  optional uint64 input_tokens = 7;
+  optional uint64 output_tokens = 8;
+  string stop_reason = 9;
+}
+message ModelCalls {
+  repeated ModelCallSummary calls = 1;
+  bool truncated = 2;
+}
 service AgentService {
   rpc AnalyzeSnippet(Submission) returns (AgentAssessment);
   rpc GenerateProposal(OptimizationRequest) returns (Proposal);
@@ -299,6 +344,7 @@ service AgentService {
   rpc PutArtifact(stream AgentArtifactFrame) returns (ArtifactRef);
   rpc GetArtifact(ArtifactRequest) returns (stream ArtifactChunk);
   rpc Ping(AgentPing) returns (AgentIdentity);
+  rpc ListModelCalls(ModelCallsQuery) returns (ModelCalls);
 }
 
 service WorkerHealthService {

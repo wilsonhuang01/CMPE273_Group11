@@ -39,6 +39,9 @@ locals {
     # Only the web load balancer can reach the task (security group), so its
     # X-Forwarded-Proto is trusted; same-origin checks then see https://.
     FORWARDED_ALLOW_IPS = "*"
+    # The admin dashboard reads recent model calls from each agent service.
+    AGENT_ENDPOINTS = local.agent_endpoints
+    AGENT_TLS       = "true"
   }
 }
 
@@ -450,6 +453,9 @@ resource "aws_ecs_task_definition" "web" {
         { name = "OPTIMIZER_API_TOKEN", valueFrom = aws_secretsmanager_secret.service["optimizer-api-token"].arn },
         { name = "WEB_OPTIMIZER_CA_PEM", valueFrom = local.internal_ca_arn },
         { name = "WEB_CAPABILITY_JSON", valueFrom = aws_ssm_parameter.web_capability[0].arn },
+        { name = "WEB_ADMIN_PASSWORD", valueFrom = aws_secretsmanager_secret.service["web-admin-password"].arn },
+        { name = "AGENT_API_TOKEN", valueFrom = aws_secretsmanager_secret.service["agent-api-token"].arn },
+        { name = "AGENT_CA_PEM", valueFrom = local.internal_ca_arn },
       ]
       mountPoints = [
         { sourceVolume = "ledger", containerPath = local.web_state, readOnly = false },

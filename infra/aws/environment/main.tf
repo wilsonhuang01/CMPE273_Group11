@@ -50,6 +50,7 @@ locals {
     agent-api-token        = "Bearer token between the coordinator and agent RPC services"
     optimizer-api-token    = "Operator bearer token for submission, transfer and worker RPCs"
     grafana-admin-password = "Grafana administrator password"
+    web-admin-password     = "Website admin dashboard password (HTTP Basic, user admin)"
   }
 
   # Least privilege: each workload's execution role reads only the secrets it injects.
@@ -59,7 +60,7 @@ locals {
     agents      = ["agent-api-token"]
     monitoring  = ["grafana-admin-password"]
     worker      = ["rabbitmq-password", "redis-auth-token", "optimizer-api-token"]
-    web         = ["optimizer-api-token"]
+    web         = ["optimizer-api-token", "agent-api-token", "web-admin-password"]
   }
   ecs_workloads = toset(["coordinator", "scheduler", "agents", "monitoring", "web"])
 

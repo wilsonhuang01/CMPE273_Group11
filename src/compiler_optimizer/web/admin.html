@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Admin · Compiler optimizer</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/admin.css">
+  <script type="module" src="/static/admin.mjs"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="masthead">
+    <a class="brand" href="/">Compiler optimizer</a>
+    <nav aria-label="Workspace"><a href="/">Run workspace</a></nav>
+  </header>
+  <main id="main" class="admin">
+    <header class="admin-heading">
+      <div><h1>Optimizer admin</h1><p id="refresh-status" class="muted" role="status">Loading activity…</p></div>
+      <button id="refresh" type="button" class="secondary">Refresh</button>
+    </header>
+    <p id="coverage" class="notice" role="status" hidden></p>
+
+    <section class="panel" aria-labelledby="model-heading">
+      <h2 id="model-heading">Bedrock model for new tasks</h2>
+      <form id="model-setting" class="admin-model">
+        <div>
+          <label for="bedrock-model">Model</label>
+          <select id="bedrock-model" disabled aria-describedby="model-message">
+            <option value="">Deployment default</option>
+          </select>
+        </div>
+        <button id="save-model" type="submit" disabled>Save model</button>
+      </form>
+      <p id="model-message" class="muted" role="status">Loading the saved choice…</p>
+    </section>
+
+    <section class="panel" aria-labelledby="tasks-heading">
+      <h2 id="tasks-heading">Recent task runs</h2>
+      <p id="tasks-note" class="muted"></p>
+      <div class="admin-table" tabindex="0" role="region" aria-label="Recent task runs">
+        <table id="tasks" hidden>
+          <thead><tr><th scope="col">Task ID</th><th scope="col">Status</th><th scope="col">Stage</th><th scope="col">Accepted</th><th scope="col">Elapsed</th><th scope="col">Attempts</th><th scope="col">Model activity</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel" aria-labelledby="calls-heading">
+      <div class="admin-heading">
+        <div><h2 id="calls-heading" tabindex="-1">Model calls</h2><p id="calls-scope" class="muted"></p></div>
+        <a id="all-calls" href="/admin" hidden>Show all recent calls</a>
+      </div>
+      <dl class="admin-usage" aria-label="Usage for displayed calls">
+        <div><dt>Calls</dt><dd id="call-count">—</dd></div>
+        <div><dt>Failed calls</dt><dd id="failure-count">—</dd></div>
+        <div><dt>Input tokens</dt><dd id="input-count">—</dd></div>
+        <div><dt>Output tokens</dt><dd id="output-count">—</dd></div>
+        <div><dt>Estimated cost</dt><dd id="estimated-cost">—</dd></div>
+      </dl>
+      <p id="calls-note" class="muted"></p>
+      <p id="cost-note" class="muted" hidden></p>
+      <div class="admin-table" tabindex="0" role="region" aria-label="Model calls">
+        <table id="calls" hidden>
+          <thead><tr><th scope="col">Started</th><th scope="col">Task ID</th><th scope="col">Agent / purpose</th><th scope="col">Backend</th><th scope="col">Status</th><th scope="col">Latency</th><th scope="col">Input tokens</th><th scope="col">Output tokens</th><th scope="col">Estimated cost</th><th scope="col">Stop reason</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

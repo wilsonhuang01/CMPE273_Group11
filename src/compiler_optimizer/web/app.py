@@ -12,10 +12,12 @@ from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 from starlette.staticfiles import StaticFiles
 
+from compiler_optimizer.shared.bedrock_models import BEDROCK_MODELS, validate_bedrock_model
 from compiler_optimizer.shared.manifest import ContractError
 from compiler_optimizer.shared.strictness import unique_object, validate_policy_request
 from compiler_optimizer.shared.transfer import MAX_PACKAGE_BYTES
 from compiler_optimizer.web.adapter import Adapter, APIError, Settings, identifier
+from compiler_optimizer.web.admin import AdminReader, access_denial
 from compiler_optimizer.workers.package import read_package
 
 MESSAGES = {
@@ -36,6 +38,7 @@ MESSAGES = {
     "internal_error": "The operation failed. Preserve the submission identity when retrying.",
     "rate_limited": "The web service is busy. Retry this operation later.",
     "not_found": "The requested page or resource does not exist.",
+    "model_selection_unavailable": "Bedrock model selection is unavailable for this coordinator.",
 }
 
 # The page loads only its own module scripts and stylesheet (no inline code), so every
@@ -157,6 +160,86 @@ def create_app(adapter=None):
     @app.get("/")
     def index():
         return FileResponse(Path(__file__).parent / "static/index.html")
+
+    def admin_denial(request):
+        status = access_denial(request)
+        if status:
+            headers = (
+                {"WWW-Authenticate": 'Basic realm="Optimizer admin", charset="UTF-8"'}
+                if status == 401
+                else {}
+            )
+            return Response(status_code=status, headers=headers)
+        return None
+
+    @app.get("/admin")
+    def admin_page(request: Request):
+        denial = admin_denial(request)
+        if denial is not None:
+            return denial
+        return FileResponse(Path(__file__).parent / "admin.html")
+
+    @app.get("/api/v1/admin")
+    def admin_snapshot(request: Request):
+        denial = admin_denial(request)
+        if denial is not None:
+            return denial
+        if (
+            set(request.query_params) - {"task_id"}
+            or len(request.query_params.getlist("task_id")) > 1
+        ):
+            raise APIError(400, "invalid_request")
+        task_id = request.query_params.get("task_id")
+        return AdminReader(adapter).snapshot(identifier(task_id) if task_id is not None else "")
+
+    @app.get("/api/v1/admin/bedrock-model")
+    def admin_model(request: Request):
+        denial = admin_denial(request)
+        if denial is not None:
+            return denial
+        with adapter.client(4) as client:
+            setting = client.bedrock_model()
+        return {
+            "model_id": setting.model_id,
+            "selectable": setting.selectable,
+            "models": BEDROCK_MODELS,
+        }
+
+    @app.put("/api/v1/admin/bedrock-model")
+    async def save_admin_model(request: Request):
+        denial = admin_denial(request)
+        if denial is not None:
+            return denial
+        origin = request.headers.get("origin")
+        if (
+            (origin is not None and origin != str(request.base_url).rstrip("/"))
+            or request.headers.get("content-type", "").split(";")[0] != "application/json"
+            or request.query_params
+        ):
+            raise APIError(400, "invalid_request")
+        data = bytearray()
+        async for chunk in request.stream():
+            data.extend(chunk)
+            if len(data) > 512:
+                raise APIError(413, "invalid_request")
+        try:
+            body = json.loads(data, object_pairs_hook=unique_object)
+            if not isinstance(body, dict) or set(body) != {"model_id"}:
+                raise ValueError()
+            validate_bedrock_model(body["model_id"])
+        except (ValueError, ContractError, RecursionError):
+            raise APIError(400, "invalid_request") from None
+
+        def save():
+            with adapter.client(4) as client:
+                try:
+                    return client.set_bedrock_model(body["model_id"]).model_id
+                except grpc.RpcError as error:
+                    if error.code() == grpc.StatusCode.FAILED_PRECONDITION:
+                        raise APIError(409, "model_selection_unavailable") from None
+                    raise
+
+        return {"model_id": await run_in_threadpool(save)}
 
     @app.get("/example-package.zip")
     def example_package():

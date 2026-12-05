@@ -5,7 +5,7 @@ import json
 import os
 import sqlite3
 import time
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 from uuid import uuid4
 
@@ -61,6 +61,7 @@ class AgentStore:
             db.execute(
                 "UPDATE model_calls SET state='failed',error='owner_restart' WHERE state='running'"
             )
+            db.execute("CREATE INDEX IF NOT EXISTS model_calls_task ON model_calls(task_id)")
 
     def close(self):
         if self.fd is not None:
@@ -235,6 +236,23 @@ class AgentStore:
                     "SELECT * FROM model_calls WHERE task_id=? ORDER BY call_id", (task_id,)
                 )
             ]
+
+    def recent_model_calls(self, task_id):
+        limit = 100 if task_id else 50
+        filters = "WHERE task_id = ?" if task_id else ""
+        params = (task_id, limit + 1) if task_id else (limit + 1,)
+        uri = (self.root / "agent.sqlite3").as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True, timeout=2)) as db:
+            db.row_factory = sqlite3.Row
+            rows = db.execute(
+                "SELECT task_id, backend, purpose, state AS status, "
+                "created_unix_ms AS created_at_ms, latency_ms, stop_reason, "
+                "CASE WHEN response_key IS NOT NULL THEN input_tokens END AS input_tokens, "
+                "CASE WHEN response_key IS NOT NULL THEN output_tokens END AS output_tokens "
+                f"FROM model_calls {filters} ORDER BY call_id DESC LIMIT ?",
+                params,
+            ).fetchall()
+        return rows[:limit], len(rows) > limit
 
     def task_artifacts(self, task_id):
         store = self

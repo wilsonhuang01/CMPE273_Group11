@@ -17,6 +17,7 @@ import pytest
 from test_agents import make_workflow
 from test_pipeline import LocalBroker
 
+from compiler_optimizer.agents.model import ModelReply
 from compiler_optimizer.agents.rpc_client import AgentClient, AgentUnavailable
 from compiler_optimizer.agents.rpc_service import AgentService
 from compiler_optimizer.coordinator.pipeline import PipelineCoordinator
@@ -277,6 +278,53 @@ def local_agent(tmp_path):
         server.stop(0).wait()
         executor.shutdown(wait=True)
         service.close()
+
+
+def test_model_call_listing_is_authenticated_filtered_and_redacted(local_agent):
+    endpoint, service = local_agent(pb.PERFORMANCE, None)
+    task, other = str(uuid4()), str(uuid4())
+
+    for task_id in (task, other):
+        call = service.store.reserve_model_call(
+            task_id,
+            "performance",
+            "generate",
+            "model-v1:test",
+            b"private prompt",
+            max_calls=3,
+            max_tokens=1000,
+        )
+        service.store.finish_model_call(
+            call,
+            status="completed",
+            reply=ModelReply("private reply", 5, 0, "end_turn"),
+            latency_ms=12,
+        )
+    service.store.reserve_model_call(
+        task,
+        "performance",
+        "generate",
+        "model-v1:test",
+        b"pending",
+        max_calls=3,
+        max_tokens=1000,
+    )
+    with grpc.insecure_channel(endpoint) as channel:
+        query = rpc.AgentServiceStub(channel).ListModelCalls
+        with pytest.raises(grpc.RpcError) as denied:
+            query(pb.ModelCallsQuery(), timeout=2)
+        assert denied.value.code() == grpc.StatusCode.UNAUTHENTICATED
+        metadata = (("authorization", "Bearer " + TOKEN),)
+        with pytest.raises(grpc.RpcError) as invalid:
+            query(pb.ModelCallsQuery(task_id="invalid"), timeout=2, metadata=metadata)
+        assert invalid.value.code() == grpc.StatusCode.INVALID_ARGUMENT
+        response = query(pb.ModelCallsQuery(task_id=task), timeout=2, metadata=metadata)
+    pending, completed = response.calls
+    assert pending.status == "running" and not pending.HasField("input_tokens")
+    assert completed.task_id == task and completed.latency_ms == 12
+    assert completed.input_tokens == 5 and completed.HasField("output_tokens")
+    assert completed.output_tokens == 0 and completed.stop_reason == "end_turn"
+    assert b"private" not in response.SerializeToString()
 
 
 def test_slow_agent_deadline_consumes_attempt_and_never_commits_late_output(

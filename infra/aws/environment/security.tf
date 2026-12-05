@@ -46,7 +46,10 @@ locals {
       for source in ["scheduler", "worker", "web"] :
       { key = "coordinator-grpc-from-${source}", target = "coordinator", source = source, port = local.ports.grpc }
     ],
-    [{ key = "agents-grpc-from-coordinator", target = "agents", source = "coordinator", port = local.ports.grpc }],
+    [
+      for source in ["coordinator", "web"] :
+      { key = "agents-grpc-from-${source}", target = "agents", source = source, port = local.ports.grpc }
+    ],
     [
       for target in ["coordinator", "scheduler", "agents", "worker"] :
       { key = "${target}-health-from-monitoring", target = target, source = "monitoring", port = local.ports.health }

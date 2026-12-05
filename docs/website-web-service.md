@@ -79,6 +79,41 @@ binding, HTTP request boundaries, safe error mapping, readiness, integrity failu
 and submission/status/download through an actual gRPC server with a measured test
 runner. This test runner does not establish native compiler capability.
 
+## Admin dashboard
+
+Open `http://127.0.0.1:8080/admin` for the latest 30 coordinator runs and up to
+50 model calls across connected agents. **View calls** filters by task ID and
+reads up to 100 calls per agent for that task. Usage totals summarize the displayed
+calls with reported tokens. The page flags agents whose data is unavailable.
+
+**Bedrock model for new tasks** saves the coordinator's default for future task
+acceptance. Choose **Deployment default** to use the agents' configured `MODEL_ID`.
+An accepted task keeps its saved override across retries and restarts. Explicit
+choices require RPC agents configured with `MODEL_PROVIDER=bedrock` and AWS access
+to the selected model or inference profile.
+The selector offers Qwen3 Coder Next, Amazon Ergo 1.0, Claude Sonnet 4.6, GPT-OSS
+120B, DeepSeek V3.2, Mistral Devstral 2 123B, MiniMax M2.5, and Kimi K2.5.
+For new tasks, a saved Sonnet 5.5 default resolves to Sonnet 4.6. A saved Haiku 5.5
+or GPT-6.2 Sol default resolves to the deployment default.
+
+**Estimated cost** uses the model ID on each recorded call and its input and
+output token counts at US Standard on-demand list rates. The total follows the
+current task filter. Calls with unknown pricing or usage are excluded from the
+total, and the page reports how many displayed calls it covers.
+
+The page and its data endpoint support direct access on a loopback-bound web
+service. Set `WEB_ADMIN_PASSWORD` to require HTTP Basic authentication as `admin`.
+Use an HTTPS endpoint for shared access. The dashboard uses the web service's
+configured optimizer connection and the existing `AGENT_ENDPOINTS`, `AGENT_TLS`,
+`AGENT_API_TOKEN`, and `AGENT_CA_DIRECTORY` settings for agent RPCs. For the
+default local Compose services, copy the public agent certificates to
+`var/agent-ca` as described in [Agent RPC services](agent-rpc.md).
+
+The coordinator and agent services must support `ListRecentTasks` and
+`ListModelCalls`, respectively. These RPCs return run and call metadata. Prompt
+and response bodies, artifact locations, and provider error text stay in the agent
+stores.
+
 ## Live local validation — November 28, 2026
 
 The running W03 coordinator at `127.0.0.1:50052` accepted a fresh bundled example

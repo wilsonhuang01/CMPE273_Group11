@@ -82,6 +82,23 @@ Example:
 The operator gRPC API (`api_*`) is separate from the frontend. Keep it restricted to your
 own network. `ops smoke`, `ops web-capability` and `acceptance` use it.
 
+## Admin dashboard
+
+`https://<web domain>/admin` shows recent runs, model calls and estimated cost, and
+sets the Bedrock model for new tasks ([website-web-service.md](website-web-service.md#admin-dashboard)).
+It uses HTTP Basic authentication: user `admin`, with the password in the
+`web-admin-password` secret, which `./project infra up` generates:
+
+```sh
+aws secretsmanager get-secret-value --secret-id cmpe273-optimizer/<env>/web-admin-password --query SecretString --output text
+```
+
+To read model calls, the web task holds the agent API token and the internal CA, and
+the agents' security group accepts gRPC from the web group as well as the coordinator.
+The agents' IAM policy (`bedrock_model_patterns`) covers every model the selector offers.
+Bedrock bills on-demand models per token, so the options cost nothing until a task uses
+one.
+
 ## Start to finish
 
 Releasing from your own machine needs no GitHub settings. The steps below use it;

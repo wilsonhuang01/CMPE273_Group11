@@ -350,19 +350,20 @@ test('agent activity nests each assessment under its proposal and keeps the pare
   const performance = '90093ed0-d470-4eda-a1b6-aa54173b0001';
   const memory = '90093ed0-d470-4eda-a1b6-aa54173b0002';
   const architecture = '90093ed0-d470-4eda-a1b6-aa54173b0003';
-  const step = (role, operation_id, started_at_ms, status = 'completed') =>
-    ({role, operation_id, started_at_ms, status});
+  const step = (role, operation_id, started_at_ms, duration_ms, status = 'completed') =>
+    ({role, operation_id, started_at_ms, duration_ms, status});
   renderResults(root, {task_id: ID, state: 'running', agent_activity: [
-    step('benchmark', `${performance}:${ID}:2`, 70),
-    step('correctness', `${performance}:${ID}:1`, 50),
-    step('critic', `${memory}:${ID}:1`, 55),
+    step('benchmark', `${performance}:${ID}:2`, 70, 3000),
+    step('critic', `${performance}:${ID}:1`, 65, 2000),
+    step('correctness', `${performance}:${ID}:1`, 50, 1000),
+    step('critic', `${memory}:${ID}:1`, 55, 2500),
     step('correctness', `${architecture}:${ID}:1`, 60),
-    step('critic', `${ID}:${memory}:1`, 10), // A baseline review has no generation receipt.
-    step('performance', 'analyze-snippet', 1),
-    step('performance', performance, 20),
-    step('performance', performance, 25, 'failed'),
-    step('memory', memory, 30),
-    step('architecture', architecture, 40),
+    step('critic', `${ID}:${memory}:1`, 10, 9000), // A baseline review has no generation receipt.
+    step('performance', 'analyze-snippet', 1, 0),
+    step('performance', performance, 20, 1250),
+    step('performance', performance, 25, 750, 'failed'),
+    step('memory', memory, 30, 1000),
+    step('architecture', architecture, 40, 4000),
   ]});
   const diagnostics = root.children.find(node => node.className === 'run-diagnostics');
   const activity = diagnostics.children.find(node => node.className === 'agent-activity');
@@ -370,6 +371,7 @@ test('agent activity nests each assessment under its proposal and keeps the pare
   const headings = nodes => nodes.map(node => node.textContent);
   const groups = () => activity.children.find(node => node.tag === 'div').children[0].children;
   const nested = group => headings(group.children.find(node => node.tag === 'ul')?.children || []);
+  const total = group => group.children.find(node => node.textContent.startsWith('Total time taken: '))?.textContent;
   const select = role => {
     filter.value = role;
     filter.events.get('change')();
@@ -378,15 +380,18 @@ test('agent activity nests each assessment under its proposal and keeps the pare
   assert.deepEqual(headings(groups()), ['Architecture: Completed', 'Memory: Completed',
     'Performance: Failed', 'Performance: Completed', 'Critic: Completed', 'Performance: Completed']);
   assert.deepEqual(groups().map(nested), [['Correctness: Completed'], ['Critic: Completed'], [],
-    ['Benchmark: Completed', 'Correctness: Completed'], [], []]);
+    ['Benchmark: Completed', 'Critic: Completed', 'Correctness: Completed'], [], []]);
+  assert.deepEqual(groups().map(total), ['Total time taken: Unavailable', 'Total time taken: 3.5 s',
+    'Total time taken: 0.75 s', 'Total time taken: 7.25 s', undefined, 'Total time taken: 0 s']);
   select('memory');
   assert.deepEqual(headings(groups()), ['Memory: Completed']);
   assert.deepEqual(nested(groups()[0]), ['Critic: Completed']);
   select('correctness');
   assert.deepEqual(headings(groups()), ['Architecture: Completed', 'Performance: Completed']);
   assert.deepEqual(groups().map(nested), [['Correctness: Completed'], ['Correctness: Completed']]);
+  assert.equal(total(groups()[1]), 'Total time taken: 7.25 s');
   select('critic');
-  assert.deepEqual(headings(groups()), ['Memory: Completed', 'Critic: Completed']);
+  assert.deepEqual(headings(groups()), ['Memory: Completed', 'Performance: Completed', 'Critic: Completed']);
 });
 
 test('duplicate proposals explain skipped assessment in cards and generated source', () => {

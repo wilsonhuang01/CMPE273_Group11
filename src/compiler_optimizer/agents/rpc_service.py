@@ -1,8 +1,10 @@
 """Role-scoped agent RPCs: immutable content, bounded calls and checked evidence."""
 
 import hashlib
+import sqlite3
 import tempfile
 from contextlib import contextmanager
+from dataclasses import replace
 
 import grpc
 
@@ -16,6 +18,7 @@ from compiler_optimizer.agents.model import (
     ModelBudgetExceeded,
     ModelOutputError,
     ModelUnavailable,
+    backend_name,
     call_deadline,
 )
 from compiler_optimizer.agents.model_backends import ModelPatchBackend, model_backend
@@ -37,6 +40,7 @@ from compiler_optimizer.shared.agents_rpc import (
     validate_assessment,
     wire,
 )
+from compiler_optimizer.shared.bedrock_compatibility import validate_pinned_bedrock_model
 from compiler_optimizer.shared.benchmarking import BenchmarkPlan
 from compiler_optimizer.shared.c_syntax import TransformationAbstained
 from compiler_optimizer.shared.contracts import validate_message
@@ -125,6 +129,7 @@ class AgentService(rpc.AgentServiceServicer):
         role_spec(role)
         require(0 < len(release.encode()) <= 128, "invalid agent release")
         self.store, self.role, self.backend, self.release = AgentStore(root), role, backend, release
+        self.model = model if backend is None else None
         self.backend_name, self.model_check = "deterministic-v1", None
         if backend is None and model is not None and model.enabled:
             self.backend = model_backend(role, model, self.store, provider)
@@ -134,6 +139,34 @@ class AgentService(rpc.AgentServiceServicer):
 
     def close(self):
         self.store.close()
+
+    def _backend_for(self, model_id):
+        if not model_id:
+            return self.backend
+        validate_pinned_bedrock_model(model_id)
+        if self.model is None or self.model.provider != "bedrock" or self.backend is None:
+            raise ModelUnavailable("Bedrock is disabled for this agent")
+        if self.model.model_id == model_id:
+            return self.backend
+        return model_backend(
+            self.role,
+            replace(self.model, model_id=model_id),
+            self.store,
+            self.backend.client.provider,
+        )
+
+    def ListModelCalls(self, request, context):
+        with agent_errors(context):
+            deadline(context)
+            if request.task_id:
+                validate_task_id(request.task_id)
+            try:
+                rows, truncated = self.store.recent_model_calls(request.task_id)
+            except sqlite3.Error:
+                context.abort(grpc.StatusCode.UNAVAILABLE, "agent storage unavailable")
+            return pb.ModelCalls(
+                calls=[pb.ModelCallSummary(**dict(row)) for row in rows], truncated=truncated
+            )
 
     def Ping(self, request, context):
         self.store.check_health()
@@ -201,6 +234,11 @@ class AgentService(rpc.AgentServiceServicer):
             )
             if cached is not None:
                 return response_type.FromString(cached)
+            identity = self.backend_name
+            if replay:
+                identity = "replay-v1"
+            elif request.bedrock_model_id:
+                identity = backend_name("bedrock", request.bedrock_model_id)
             try:
                 with call_deadline(max(0.0, context.time_remaining() or 0.0)):
                     response = action()
@@ -208,7 +246,7 @@ class AgentService(rpc.AgentServiceServicer):
                     schema_version=1,
                     role=self.role,
                     service_id=self.store.service_id,
-                    backend="replay-v1" if replay else self.backend_name,
+                    backend=identity,
                     release=self.release,
                     request_sha256=digest,
                     response_sha256=sha(payload(response)),
@@ -236,6 +274,7 @@ class AgentService(rpc.AgentServiceServicer):
                 request.source.bundle.size_bytes <= 2 * MAX_SOURCE_BYTES,
                 "snippet source bundle is too large",
             )
+            backend = self._backend_for(request.bedrock_model_id)
 
             def analyze():
                 record = {
@@ -243,7 +282,7 @@ class AgentService(rpc.AgentServiceServicer):
                     "source_sha256": request.source.bundle.sha256,
                     "status": "model_disabled",
                 }
-                if isinstance(self.backend, ModelPatchBackend):
+                if isinstance(backend, ModelPatchBackend):
                     data = self.store.get(request.meta.task_id, request.source.bundle)
                     sources = unbundle(data)
                     require(
@@ -258,7 +297,7 @@ class AgentService(rpc.AgentServiceServicer):
                             "version": request.compiler.version,
                             "flags": list(request.compiler.flags),
                         },
-                        self.backend.client,
+                        backend.client,
                         request.meta.task_id,
                         design_workloads=True,
                     )
@@ -276,11 +315,16 @@ class AgentService(rpc.AgentServiceServicer):
             require(
                 self.role in GENERATORS and request.role == self.role, "incorrect generator role"
             )
+            require(
+                not (request.bedrock_model_id and request.HasField("replay_patch")),
+                "replay cannot select a Bedrock model",
+            )
+            selected_backend = self._backend_for(request.bedrock_model_id)
 
             def generate():
                 artifacts = self.store.task_artifacts(request.meta.task_id)
                 agent_type, default_backend = GENERATORS[self.role]
-                backend = self.backend or default_backend()
+                backend = selected_backend or default_backend()
                 if request.HasField("replay_patch"):
                     validate_reference(request.replay_patch, 1024**2)
                     data = artifacts.get(request.replay_patch)
@@ -317,14 +361,15 @@ class AgentService(rpc.AgentServiceServicer):
     def Review(self, request, context):
         with agent_errors(context):
             require(self.role in (pb.CORRECTNESS, pb.CRITIC), "incorrect reviewer role")
+            backend = self._backend_for(request.bedrock_model_id)
 
             def review():
                 view, evidence = self._assessment(request)
                 bound = review_context(request.proposal, request.verification)
                 if self.role == pb.CORRECTNESS:
-                    if self.backend is None:
+                    if backend is None:
                         value = correctness_review(bound, evidence, request.verification)
-                    elif getattr(self.backend, "accepts_change", False):
+                    elif getattr(backend, "accepts_change", False):
                         before = unbundle(view.artifacts.get(request.submission.source.bundle))
                         after = unbundle(view.artifacts.get(request.proposal.source.bundle))
                         change = {
@@ -332,16 +377,16 @@ class AgentService(rpc.AgentServiceServicer):
                             "before": dict(before),
                             "after": dict(after),
                         }
-                        value = self.backend.review(bound, evidence, change)
+                        value = backend.review(bound, evidence, change)
                     else:
-                        value = self.backend.review(bound, evidence)
+                        value = backend.review(bound, evidence)
                 else:
                     before = unbundle(view.artifacts.get(request.submission.source.bundle))
                     after = unbundle(view.artifacts.get(request.proposal.source.bundle))
                     require(set(before) == set(after), "critic source membership changed")
                     value = (
-                        self.backend.review(bound, before, after, request.proposal.rationale)
-                        if self.backend
+                        backend.review(bound, before, after, request.proposal.rationale)
+                        if backend
                         else critic_review(bound, before, after, request.proposal.rationale)
                     )
                 require(
@@ -366,6 +411,7 @@ class AgentService(rpc.AgentServiceServicer):
     def PlanBenchmark(self, request, context):
         with agent_errors(context):
             require(self.role == pb.BENCHMARK, "incorrect planner role")
+            require(not request.bedrock_model_id, "benchmark planning has no Bedrock model")
             validate_assessment(request, self.role)
 
             def plan():

@@ -168,6 +168,23 @@ class OptimizerClient:
         require(result.task_id == task_id, "stop response belongs to another task")
         return result
 
+    def recent_tasks(self):
+        return self.coordinator.ListRecentTasks(
+            pb.RecentTasksQuery(), timeout=self.status_timeout, metadata=self.metadata
+        ).tasks
+
+    def bedrock_model(self):
+        return self.coordinator.GetBedrockModel(
+            pb.BedrockModelQuery(), timeout=self.status_timeout, metadata=self.metadata
+        )
+
+    def set_bedrock_model(self, model_id):
+        return self.coordinator.SetBedrockModel(
+            pb.BedrockModelSetting(model_id=model_id),
+            timeout=self.status_timeout,
+            metadata=self.metadata,
+        )
+
     def status(self, task_id):
         validate_task_id(task_id)
         result = self.coordinator.GetOptimizationResult(

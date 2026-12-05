@@ -18,6 +18,7 @@ from test_transfer import TOKEN, running_service
 from compiler_optimizer.shared.manifest import ContractError
 from compiler_optimizer.shared.v1 import contracts_pb2 as pb
 from compiler_optimizer.web.adapter import Adapter, APIError, Settings
+from compiler_optimizer.web.admin import AdminReader
 from compiler_optimizer.workers.package import read_package
 
 TestClient = pytest.importorskip("fastapi.testclient").TestClient
@@ -83,6 +84,85 @@ def test_http_submission_and_read_contracts(setup):
     assert rpc.submit.call_count == 1
     assert rpc.submit.call_args.args[0].website_task
     assert reply.headers["cache-control"] == "no-store"
+
+
+def test_admin_access_and_task_filter(setup, monkeypatch):
+    adapter, rpc = setup
+    task_id = str(uuid4())
+    rpc.recent_tasks.return_value = [pb.TaskRunSummary(task_id=task_id, status="running")]
+
+    def agent_calls(self, role, selected):
+        assert selected == task_id
+        if role == "critic":
+            return None
+        if role == "performance":
+            return pb.ModelCalls(calls=[pb.ModelCallSummary(task_id=task_id, input_tokens=0)])
+        return pb.ModelCalls()
+
+    monkeypatch.setattr(AdminReader, "agent_calls", agent_calls)
+    monkeypatch.delenv("WEB_ADMIN_PASSWORD", raising=False)
+    monkeypatch.setenv("WEB_HOST", "0.0.0.0")
+    http = TestClient(create_app(adapter))
+    assert http.get("/admin").status_code == 404
+    assert http.get("/api/v1/admin").status_code == 404
+    assert http.get("/static/admin.html").status_code != 200
+    monkeypatch.setenv("WEB_HOST", "127.0.0.1")
+    assert http.get("/admin").status_code == 404
+    local = TestClient(create_app(adapter), base_url="http://localhost", client=("127.0.0.1", 1234))
+    assert local.get("/admin").status_code == 200
+    assert local.get("/admin", headers={"X-Forwarded-For": "127.0.0.1"}).status_code == 404
+    assert local.get("/admin", headers={"Host": "example.test"}).status_code == 404
+    monkeypatch.setenv("WEB_ADMIN_PASSWORD", "test-secret")
+    assert http.get("/admin").status_code == 401
+    assert http.get("/api/v1/admin", auth=("admin", "wrong")).status_code == 401
+    auth = ("admin", "test-secret")
+    assert http.get("/admin", auth=auth).status_code == 200
+    assert http.get("/api/v1/admin?task_id=invalid", auth=auth).status_code == 400
+    reply = http.get("/api/v1/admin", params={"task_id": task_id}, auth=auth)
+    assert reply.status_code == 200
+    assert reply.headers["cache-control"] == "no-store"
+    assert reply.json()["tasks"][0]["task_id"] == task_id
+    assert reply.json()["calls"][0]["input_tokens"] == 0
+    assert reply.json()["calls"][0]["output_tokens"] is None
+    assert reply.json()["unavailable_agents"] == ["critic"]
+
+
+def test_only_admin_can_change_the_bedrock_model(setup, monkeypatch):
+    adapter, rpc = setup
+    monkeypatch.setenv("WEB_ADMIN_PASSWORD", "test-secret")
+    http = TestClient(create_app(adapter))
+    model = "us.anthropic.claude-sonnet-4-6"
+    url = "/api/v1/admin/bedrock-model"
+    auth = ("admin", "test-secret")
+    rpc.bedrock_model.return_value = pb.BedrockModelSetting(selectable=True)
+    rpc.set_bedrock_model.return_value = pb.BedrockModelSetting(model_id=model, selectable=True)
+    assert set(http.get(url, auth=auth).json()["models"]) == {
+        "qwen.qwen3-coder-next",
+        model,
+        "us.amazon.ergo-1.0",
+        "openai.gpt-oss-120b-1:0",
+        "deepseek.v3.2",
+        "mistral.devstral-2-123b",
+        "minimax.minimax-m2.5",
+        "moonshotai.kimi-k2.5",
+    }
+    assert http.put(url, json={"model_id": model}).status_code == 401
+    assert http.put(url, json={"model_id": "unknown"}, auth=auth).status_code == 400
+    for previous in (
+        "us.anthropic.claude-sonnet-5-5",
+        "us.anthropic.claude-haiku-5-5",
+        "us.openai.gpt-6.2-sol",
+    ):
+        assert http.put(url, json={"model_id": previous}, auth=auth).status_code == 400
+    assert (
+        http.put(
+            url, json={"model_id": model}, headers={"Origin": "http://other.test"}, auth=auth
+        ).status_code
+        == 400
+    )
+    rpc.set_bedrock_model.assert_not_called()
+    assert http.put(url, json={"model_id": model}, auth=auth).json() == {"model_id": model}
+    rpc.set_bedrock_model.assert_called_once_with(model)
 
 
 def test_http_strictness_is_bound_to_saved_request_and_rpc_header(setup):

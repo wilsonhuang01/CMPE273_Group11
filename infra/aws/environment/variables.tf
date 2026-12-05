@@ -169,6 +169,13 @@ variable "bedrock_model_patterns" {
     "arn:aws:bedrock:*:*:inference-profile/*anthropic.*",
     "arn:aws:bedrock:*::foundation-model/qwen.*",
     "arn:aws:bedrock:*:*:inference-profile/*qwen.*",
+    "arn:aws:bedrock:*::foundation-model/amazon.*",
+    "arn:aws:bedrock:*:*:inference-profile/*amazon.*",
+    "arn:aws:bedrock:*::foundation-model/openai.*",
+    "arn:aws:bedrock:*::foundation-model/deepseek.*",
+    "arn:aws:bedrock:*::foundation-model/mistral.*",
+    "arn:aws:bedrock:*::foundation-model/minimax.*",
+    "arn:aws:bedrock:*::foundation-model/moonshotai.*",
   ]
 }
 
