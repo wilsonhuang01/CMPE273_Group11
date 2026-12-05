@@ -215,15 +215,24 @@ def platform_record(
     }
 
 
-def assemble_manifest(*, version, revision, records, indexes, run_url=None, root=ROOT):
-    """Combine per-platform records and the multi-arch indexes into one manifest."""
+def assemble_manifest(
+    *, version, revision, records, indexes, run_url=None, root=ROOT, platforms=None
+):
+    """Combine per-platform records and the multi-arch indexes into one manifest.
+
+    ``platforms`` narrows the required builds (a local release builds only the platform
+    its machine runs natively); by default every platform in PLATFORMS is required.
+    """
+    required = set(platforms or PLATFORMS)
+    if not required <= set(PLATFORMS):
+        raise ReleaseError(f"unsupported platforms {sorted(required - set(PLATFORMS))}")
     images = {}
     for name in IMAGES:
         if not DIGEST_REFERENCE.match(indexes.get(name, "")):
             raise ReleaseError(f"missing digest reference for the {name} index")
         platforms = {r["platform"]: r for r in records if r["image"] == name}
-        if set(platforms) != set(PLATFORMS):
-            raise ReleaseError(f"{name} needs exactly one build for each of {sorted(PLATFORMS)}")
+        if set(platforms) != required:
+            raise ReleaseError(f"{name} needs exactly one build for each of {sorted(required)}")
         images[name] = {
             "index": indexes[name],
             "platforms": {
@@ -701,6 +710,280 @@ def verify_rollout(clients, environment, manifest):
     return current
 
 
+# --- Local release (no GitHub Actions) --------------------------------------------------
+#
+# The same gates as release.yml, run on the operator's machine with their own AWS
+# credentials: a committed source tree, native builds for the platform the environment's
+# workers run (never emulated), the native sandbox tests against the candidate images,
+# the ECR scan gate, then promotion and deployment. Only that one platform is built.
+
+LOCAL_RELEASES = ROOT / "var" / "releases"
+DOCKER_PLATFORMS = {
+    "aarch64": "linux/arm64",
+    "arm64": "linux/arm64",
+    "x86_64": "linux/amd64",
+    "amd64": "linux/amd64",
+}
+VALIDATION_SUITES = (
+    "tests/test_correctness_domains_docker.py",
+    "tests/test_measurement_tools_docker.py",
+)
+
+
+def run_command(command, *, run=subprocess.run, capture=False, env=None, stdin=None, root=ROOT):
+    result = run(
+        command, cwd=root, check=False, text=True, capture_output=capture, env=env, input=stdin
+    )
+    if result.returncode:
+        detail = f": {result.stderr.strip()[-500:]}" if capture and result.stderr else ""
+        raise ReleaseError(f"{' '.join(command[:3])} exited with {result.returncode}{detail}")
+    return result.stdout if capture else None
+
+
+def local_platform(settings, *, run=subprocess.run):
+    """The Docker platform this machine builds natively; it must be the workers' one."""
+    machine = run_command(
+        ["docker", "info", "--format", "{{.Architecture}}"], run=run, capture=True
+    ).strip()
+    platform = DOCKER_PLATFORMS.get(machine)
+    wanted = next(
+        p
+        for p, v in PLATFORMS.items()
+        if v["worker_architecture"] == settings["worker_architecture"]
+    )
+    if platform != wanted:
+        raise ReleaseError(
+            f"Docker here builds {platform or machine} natively, but the workers run {wanted}; "
+            "a release is never built under emulation"
+        )
+    return platform
+
+
+def local_preflight(ssm, ecr, environment, version, *, root=ROOT):
+    """Refuse a dirty tree, a version already released and a changed released migration."""
+    if git("status", "--porcelain", root=root).stdout.strip():
+        raise ReleaseError("commit or stash your changes first: a release records one commit")
+    revision = git("rev-parse", "HEAD", root=root).stdout.strip()
+    deployed = history(ssm, environment)
+    if any(entry["version"] == version for entry in deployed):
+        raise ReleaseError(f"{version} is already released; bump version in pyproject.toml")
+    for image in IMAGES:
+        try:
+            ecr.describe_images(
+                repositoryName=f"{PROJECT}/{image}", imageIds=[{"imageTag": f"v{version}"}]
+            )
+        except ecr.exceptions.ImageNotFoundException:
+            continue
+        raise ReleaseError(
+            f"{PROJECT}/{image}:v{version} already exists (tags are immutable); bump the version"
+        )
+    if deployed:
+        previous = deployed[-1]["source_revision"]
+        if git("cat-file", "-e", f"{previous}^{{commit}}", root=root, check=False).returncode:
+            raise ReleaseError(
+                f"the deployed revision {previous[:12]} is not in this clone; fetch it first "
+                "so released migrations can be checked"
+            )
+        if problems := migration_problems(previous, root):
+            raise ReleaseError("migration check failed:\n  " + "\n  ".join(problems))
+    return revision
+
+
+def build_candidates(version, revision, platform, *, run=subprocess.run, log=print):
+    target = PLATFORMS[platform]["target"]
+    arguments = [
+        "--platform", platform,
+        "--build-arg", f"RELEASE_VERSION={version}",
+        "--build-arg", f"SOURCE_REVISION={revision}",
+        "--build-arg", "BUILD_MODE=native",
+    ]  # fmt: skip
+    log(f"building app and compiler images for {platform} (the first build takes a while)")
+    run_command(
+        [
+            "docker",
+            "build",
+            *arguments,
+            "--file",
+            "Dockerfile",
+            "--tag",
+            "release/app:candidate",
+            ".",
+        ],
+        run=run,
+    )
+    run_command(
+        [
+            "docker", "build", *arguments, "--file", "docker/compiler.Dockerfile",
+            "--build-arg", f"EXECUTION_TARGET={target}", "--tag", "release/compiler:candidate", ".",
+        ],
+        run=run,
+    )  # fmt: skip
+
+
+def validate_candidates(platform, *, unit_tests=True, run=subprocess.run, log=print, root=ROOT):
+    """The release workflow's native validation, plus the unit tests when asked."""
+    import os
+
+    target = PLATFORMS[platform]["target"]
+    run_command(
+        [
+            "docker", "run", "--rm", "--entrypoint", "python", "release/app:candidate", "-c",
+            "import compiler_optimizer.runtime, compiler_optimizer.web.app, psycopg",
+        ],
+        run=run,
+    )  # fmt: skip
+    if unit_tests:
+        log("running the unit tests")
+        ignore = []
+        if not (root / "build" / "bin" / "sum-array").exists():
+            log("  (tests/test_example.py skipped: build the examples with CMake to include it)")
+            ignore = ["--ignore=tests/test_example.py"]
+        run_command(
+            [
+                sys.executable,
+                "-m",
+                "pytest",
+                "-q",
+                "-p",
+                "no:warnings",
+                "-m",
+                "not docker",
+                *ignore,
+            ],
+            run=run,
+        )
+    suites = list(VALIDATION_SUITES)
+    if target == "linux-x86_64":
+        suites.append("tests/test_baseline_docker.py")
+    log(f"validating the sandbox natively on {target}")
+    env = {
+        **os.environ,
+        "BASELINE_DOCKER_TESTS": "1",
+        "COMPILER_IMAGE": "release/compiler:candidate",
+        "COMPILER_TARGET": target,
+    }
+    run_command(
+        [sys.executable, "-m", "pytest", "-q", "-p", "no:warnings", "-m", "docker", *suites],
+        run=run,
+        env=env,
+    )
+
+
+def ecr_login(ecr, *, run=subprocess.run):
+    import base64
+
+    data = ecr.get_authorization_token()["authorizationData"][0]
+    user, password = base64.b64decode(data["authorizationToken"]).decode().split(":", 1)
+    registry = data["proxyEndpoint"].removeprefix("https://")
+    run_command(
+        ["docker", "login", "--username", user, "--password-stdin", registry],
+        run=run,
+        capture=True,
+        stdin=password,
+    )
+    return registry
+
+
+def push_candidates(registry, version, platform, *, run=subprocess.run, log=print):
+    """Push per-platform and version tags; return build records and index references."""
+    arch = PLATFORMS[platform]["arch"]
+    compiler_version = run_command(
+        [
+            "docker",
+            "run",
+            "--rm",
+            "--entrypoint",
+            "clang-18",
+            "release/compiler:candidate",
+            "--version",
+        ],
+        run=run,
+        capture=True,
+    ).splitlines()[0]
+    records, indexes = [], {}
+    for image in IMAGES:
+        repository = f"{registry}/{PROJECT}/{image}"
+        tag = f"v{version}-{arch}"
+        for name in (tag, f"v{version}"):
+            run_command(
+                ["docker", "tag", f"release/{image}:candidate", f"{repository}:{name}"], run=run
+            )
+            run_command(["docker", "push", "--quiet", f"{repository}:{name}"], run=run)
+        digests = run_command(
+            [
+                "docker",
+                "image",
+                "inspect",
+                "--format",
+                "{{json .RepoDigests}}",
+                f"{repository}:{tag}",
+            ],
+            run=run,
+            capture=True,
+        )
+        reference = next((d for d in json.loads(digests) if d.startswith(f"{repository}@")), None)
+        if not reference:
+            raise ReleaseError(f"no pushed digest for {repository}:{tag}")
+        log(f"pushed {reference}")
+        records.append(
+            platform_record(
+                image=image,
+                platform=platform,
+                reference=reference,
+                tag=tag,
+                build_mode="native",
+                native_validation="passed",
+                compiler_version=compiler_version if image == "compiler" else None,
+            )
+        )
+        # One platform: the version tag names the same image, so it is the "index".
+        indexes[image] = reference
+    return records, indexes
+
+
+def local_release(
+    clients, environment, *, unit_tests=True, deploy_after=True, run=subprocess.run, log=print
+):
+    ssm, ecr, ecs, elbv2, autoscaling, sts = clients
+    settings = environment_settings(environment)
+    version = project_version()
+    platform = local_platform(settings, run=run)
+    revision = local_preflight(ssm, ecr, environment, version)
+    actor = "local:" + sts.get_caller_identity()["Arn"].rsplit("/", 1)[-1]
+    log(f"RELEASE {version} from {revision[:12]} for {environment} ({platform})")
+    build_candidates(version, revision, platform, run=run, log=log)
+    validate_candidates(platform, unit_tests=unit_tests, run=run, log=log)
+    registry = ecr_login(ecr, run=run)
+    records, indexes = push_candidates(registry, version, platform, run=run, log=log)
+    manifest = assemble_manifest(
+        version=version, revision=revision, records=records, indexes=indexes, platforms=[platform]
+    )
+    manifest["build_source"] = actor
+    path = LOCAL_RELEASES / f"v{version}" / "release-manifest.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    log("waiting for the ECR vulnerability scans")
+    scan_manifest(manifest, ecr, load_allowlist())
+    _write(path, manifest)
+    log(f"MANIFEST: {path}")
+    pointer = promote(ssm, ecr, environment, manifest, settings, actor)
+    log(f"PROMOTED: {pointer['version']} to {environment}")
+    if not deploy_after:
+        return pointer, "promoted"
+    try:
+        ready = environment_config(ssm, environment)["control_plane"]["release_ready"]
+    except ReleaseError:
+        ready = False
+    if not ready:
+        log(
+            f"NEXT: ./project infra up --env {environment} starts the services on this release "
+            "(they stay at zero until an environment is applied with a release)"
+        )
+        return pointer, "promoted"
+    deploy((ssm, ecs, elbv2, autoscaling), environment, log=log)
+    verify_rollout((ssm, ecs, elbv2, autoscaling), environment, manifest)
+    return pointer, "deployed"
+
+
 # --- Command line ----------------------------------------------------------------
 
 
@@ -770,6 +1053,13 @@ def main(argv=None):
     status = sub.add_parser("status", help="show an environment's release history")
     status.add_argument("--env", required=True)
 
+    local = sub.add_parser(
+        "local", help="build, validate, scan, promote and deploy from this machine"
+    )
+    local.add_argument("--env", required=True)
+    local.add_argument("--skip-unit-tests", action="store_true")
+    local.add_argument("--no-deploy", action="store_true", help="promote only")
+
     args = parser.parse_args(argv)
     try:
         if args.command == "check-tag":
@@ -831,6 +1121,15 @@ def main(argv=None):
             ssm, ecr = _clients(["ssm", "ecr"])
             pointer = rollback(ssm, ecr, args.env, args.to, args.actor)
             print(f"ROLLED BACK: {args.env} to {pointer['version']}")
+        elif args.command == "local":
+            clients = _clients(["ssm", "ecr", "ecs", "elbv2", "autoscaling", "sts"])
+            pointer, outcome = local_release(
+                clients,
+                args.env,
+                unit_tests=not args.skip_unit_tests,
+                deploy_after=not args.no_deploy,
+            )
+            print(f"{outcome.upper()}: {pointer['version']} in {args.env}")
         elif args.command == "status":
             (ssm,) = _clients(["ssm"])
             for entry in history(ssm, args.env):

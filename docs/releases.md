@@ -41,6 +41,32 @@ Pushing `vX.Y.Z` runs [release.yml](../.github/workflows/release.yml):
    pointer moved, the job rolls staging back. A refused promotion changes nothing,
    so nothing is rolled back.
 
+## Releasing from your own machine (no GitHub Actions)
+
+`./project release local --env staging` runs the same gates on the operator's machine,
+with their own AWS credentials, and needs no GitHub settings:
+
+1. **Preflight.** The working tree must be committed, because the release records
+   `HEAD`. The `pyproject.toml` version must not be released or pushed yet (tags are
+   immutable). Migrations shipped by the deployed release must be unchanged.
+2. **Native build.** Only the platform the environment's workers run (arm64 for staging
+   and production) is built, and only if Docker on this machine builds it natively. An
+   Apple-silicon Mac qualifies. A release is never built under emulation.
+3. **Validation before push.** The unit tests (`--skip-unit-tests` to omit), an import
+   check of the app image, then the native sandbox suites against the candidate compiler
+   image, as in the workflow.
+4. **Push.** `vX.Y.Z-<arch>` and `vX.Y.Z` tags name the same image, which is also the
+   manifest's index reference.
+5. **Scan gate, promotion, deployment.** The scan gate is the same as the workflow's.
+   The manifest is saved to `var/releases/vX.Y.Z/` and records `build_source`
+   (`local:<IAM user>`). If the environment does not exist yet, the release is only
+   promoted: `./project infra up` then starts every service on it. Otherwise it is
+   deployed and verified like `deploy` + `verify`. `--no-deploy` stops after promotion.
+
+The manifest has no amd64 build, so it can't be promoted to an x86_64 environment.
+Releases from the workflow and from local machines share the release pointer and its
+rollback history.
+
 ## The release pointer and rollback
 
 Each environment's deployed release is the SSM parameter

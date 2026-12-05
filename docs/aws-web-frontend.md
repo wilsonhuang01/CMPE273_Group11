@@ -83,19 +83,23 @@ own network. `ops smoke`, `ops web-capability` and `acceptance` use it.
 
 ## Start to finish
 
+Releasing from your own machine needs no GitHub settings. The steps below use it;
+[image releases](releases.md) describes the GitHub Actions alternative.
+
 | # | Step | Who |
 |---|---|---|
-| 1 | AWS credentials for the account (`aws sts get-caller-identity`), Terraform ≥ 1.5, Docker | operator |
+| 1 | AWS credentials for the account (`aws sts get-caller-identity`), Terraform ≥ 1.5, Docker on a machine that matches the workers' architecture (arm64 for staging) | operator |
 | 2 | `infra/aws/config/backend.json` for the state bucket (`./project infra bootstrap`, or point it at the existing bucket) | operator |
 | 3 | `local.tfvars.json` as above | operator |
-| 4 | `./project infra release-plan`, then `./project infra release-up` (ECR, GitHub OIDC roles, evidence bucket) | operator |
-| 5 | `./project infra release-output`, then in GitHub **Settings → Secrets and variables → Actions → Variables** set `AWS_REGION`, `AWS_RELEASE_ROLE_ARN`, `ECR_REGISTRY`; create the `staging` environment with variable `AWS_DEPLOY_ROLE_ARN` = `deployer_role_arns.staging` | **repository admin** |
-| 6 | `./project infra plan --env staging`, review `var/infra/staging-apply.txt`, then `./project infra up --env staging` | operator |
+| 4 | `./project infra release-up` (ECR repositories and the evidence bucket) | operator |
+| 5 | Commit, then `./project release local --env staging`: build, test, push, scan and promote. Before the environment exists this only promotes, which costs only ECR storage | operator |
+| 6 | `./project infra plan --env staging`, review `var/infra/staging-apply.txt`, then `./project infra up --env staging`. Services start directly on the promoted release | operator |
 | 7 | Confirm the SNS subscription emails; activate the `CostScope` cost allocation tag in Billing | **email owner / account admin** |
-| 8 | Merge to `main`, bump `version` in `pyproject.toml`, then `git tag vX.Y.Z && git push origin vX.Y.Z`. GitHub builds, scans, promotes and deploys staging. | **repository maintainer** |
-| 9 | `./project infra up --env staging` once more after the *first* release, so services get a desired count | operator |
-| 10 | `./project ops status --env staging` and `./project ops smoke --env staging` | operator |
-| 11 | `./project ops web-capability --env staging`, then open the `web` URL that `ops status` prints | operator |
+| 8 | `./project ops status --env staging` and `./project ops smoke --env staging` | operator |
+| 9 | `./project ops web-capability --env staging`, then open the `web` URL that `ops status` prints | operator |
+
+For later releases, bump `version` in `pyproject.toml`, commit, and run
+`./project release local --env staging`, which deploys and verifies.
 
 ## Removing everything
 

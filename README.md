@@ -59,7 +59,8 @@ the release stack and what they leave outside Terraform.
 
 [Image releases](docs/releases.md) build each `vX.Y.Z` tag natively for amd64 and arm64,
 push digest-pinned images to Amazon ECR through GitHub OIDC, gate on scans and native
-sandbox tests, and promote to staging with schema-safe rollback.
+sandbox tests, and promote to staging with schema-safe rollback. `./project release local
+--env staging` runs the same gates from an operator's machine without GitHub Actions.
 
 ## Initial implementation scope
 
