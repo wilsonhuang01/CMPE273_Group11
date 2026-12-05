@@ -199,15 +199,23 @@ def test_stopped_generator_consumes_one_durable_attempt_without_execution(tmp_pa
 
 def test_stopped_reviewer_cannot_reach_measurement(tmp_path, agents):
     _, settings, endpoints = agents
-    settings = replace(
-        settings,
-        agent_endpoints=json.dumps({**endpoints, "correctness": f"127.0.0.1:{free_port()}"}),
-        agent_timeout_seconds=0.1,
-    )
-    repo, _, task, coordinator, _ = pipeline(tmp_path, settings)
-    with pytest.raises(AgentUnavailable):
-        coordinator.run(task)
+    # Reserve the port without listening so the reviewer fails at connection time.
+    # The working generator needs its normal budget to upload and download artifacts.
+    with socket.socket() as offline_reviewer:
+        offline_reviewer.bind(("127.0.0.1", 0))
+        port = offline_reviewer.getsockname()[1]
+        settings = replace(
+            settings,
+            agent_endpoints=json.dumps({**endpoints, "correctness": f"127.0.0.1:{port}"}),
+        )
+        repo, _, task, coordinator, _ = pipeline(tmp_path, settings)
+        with pytest.raises(AgentUnavailable, match="UNAVAILABLE"):
+            coordinator.run(task)
     assert not repo.list_benchmarks(task) and repo.get_decision(task) is None
+    assert [(r["role"], r["status"]) for r in repo.list_agent_rpc_calls(task)] == [
+        (pb.PERFORMANCE, "completed"),
+        (pb.CORRECTNESS, "failed"),
+    ]
     reviews = [r for r in repo.list_agent_iterations(task) if r["role"] == pb.CORRECTNESS]
     assert [r["status"] for r in reviews] == ["failed"]
 
